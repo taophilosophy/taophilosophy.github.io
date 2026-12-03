@@ -2,19 +2,23 @@
 //!
 //! 只读内容仓（docs 子模块）的 zh/、en/、baseline/entries.json、README.md、
 //! zh/SUMMARY.md，把页面写入 Zola 的 content/ 目录：
-//! - 注入 TOML front matter：title/template/weight/[extra].lang/source/[extra.version]
-//! - 相对 .md 链接改写为 Zola 的 @/ 形式；^{...}/_{...} 转 <sup>/<sub>
+//! - 原生多语言：zh 为默认语言（`page.md`），en 为译文（`page.en.md`）
+//! - 显式 `path` 固定 URL；zh 侧另写 `aliases` 保留旧 `/zh/...` 地址
+//! - 注入 TOML front matter：title/template/path/weight/updated/[extra].lang/source/[extra.version]
+//! - 相对链接改写为站点绝对路径；^{...}/_{...} 转 <sup>/<sub>
+//! - 标题注入显式锚点 ID（保留中日韩字符，接近旧站锚点）
 //! - zh 侧按 SUMMARY 顺序赋 weight；en 侧按标题排序
 //! - README.md → _index.md；生成每个目录的 section _index.md
-//! - 硬链接 en/assets、zh/assets 到 content 下（图片相对路径 ../assets 可解析）
+//! - zh/assets → static/assets，en/assets → static/en/assets（图片参考可解析）
 //!
-//! 源文件不改；content/ 是构建产物。
+//! 源文件不改；content/ 与 static/ 都是构建产物。
 
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 
 #[derive(Deserialize)]
 struct Entry {
@@ -59,6 +63,7 @@ struct File {
 
 #[derive(Clone, Default)]
 struct Version {
+    authors: Vec<String>,
     source_url: String,
     edition: String,
     first_published: String,
@@ -75,6 +80,8 @@ struct Stats {
     unresolved: usize,
     sup: usize,
     sub: usize,
+    ids: usize,
+    updated: usize,
     bytes_in: u64,
 }
 
@@ -84,6 +91,7 @@ struct Counts {
     unresolved: usize,
     sup: usize,
     sub: usize,
+    ids: usize,
 }
 
 fn main() {
@@ -97,7 +105,7 @@ fn main() {
             "--out" => out = it.next().expect("--out 缺参数").into(),
             "--static" => static_dir = it.next().expect("--static 缺参数").into(),
             "-h" | "--help" => {
-                println!("用法: sep-site-builder --docs <内容仓> --out <content 目录>");
+                println!("用法: sep-site-builder --docs <内容仓> --out <content 目录> --static <static 目录>");
                 return;
             }
             other => {
@@ -126,20 +134,22 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
 
     let versions = load_versions(docs)?;
     let summary = load_summary(&docs.join("zh").join("SUMMARY.md"));
+    let git_times = load_git_times(docs);
 
-    write_homepage(docs, out)?;
+    write_homepage(docs, out, "zh", &git_times)?;
+    write_homepage(docs, out, "en", &git_times)?;
 
     let mut stats = Stats::default();
-    let mut dirs: BTreeSet<String> = BTreeSet::new();
-    let mut index_dirs: BTreeSet<String> = BTreeSet::new();
+    let mut dirs: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut index_dirs: BTreeSet<(String, String)> = BTreeSet::new();
 
-    stage_lang(docs, out, "zh", &summary, &versions, &mut dirs, &mut index_dirs, &mut stats)?;
-    stage_lang(docs, out, "en", &summary, &versions, &mut dirs, &mut index_dirs, &mut stats)?;
+    stage_lang(docs, out, "zh", &summary, &versions, &git_times, &mut dirs, &mut index_dirs, &mut stats)?;
+    stage_lang(docs, out, "en", &summary, &versions, &git_times, &mut dirs, &mut index_dirs, &mut stats)?;
 
     write_sections(out, &dirs, &index_dirs, &summary)?;
     stats.sections = dirs.len() + 2;
 
-    hardlink_assets(docs, static_dir)?;
+    copy_assets(docs, static_dir)?;
 
     println!("pages={}", stats.pages);
     println!("sections={}", stats.sections);
@@ -149,6 +159,8 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
     println!("unresolved={}", stats.unresolved);
     println!("sup={}", stats.sup);
     println!("sub={}", stats.sub);
+    println!("ids={}", stats.ids);
+    println!("updated={}", stats.updated);
     Ok(())
 }
 
@@ -168,6 +180,7 @@ fn load_versions(docs: &Path) -> Result<HashMap<String, Version>, String> {
             .and_then(|x| x.sha256.clone())
             .unwrap_or_default();
         let ver = Version {
+            authors: entry.authors.unwrap_or_default(),
             source_url: entry.source_url,
             edition: entry.archive_edition.unwrap_or_default(),
             first_published: entry
@@ -262,42 +275,186 @@ fn parse_bullet(line: &str) -> Option<(String, String)> {
     Some((title, href))
 }
 
-fn write_homepage(docs: &Path, out: &Path) -> Result<(), String> {
-    let src = docs.join("README.md");
+/// 逐文件取最近一次提交时间（一次 git log 扫描，按新→旧取首见）。
+fn load_git_times(docs: &Path) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(docs)
+        .args(["log", "--pretty=format:%ct", "--name-only", "--no-renames", "--", "."])
+        .output();
+    let Ok(output) = output else { return map };
+    if !output.status.success() {
+        return map;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut stamp = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.len() >= 8 && line.chars().all(|c| c.is_ascii_digit()) {
+            stamp = line.to_string();
+            continue;
+        }
+        if stamp.is_empty() {
+            continue;
+        }
+        if let Ok(ts) = stamp.parse::<i64>() {
+            map.entry(line.to_string()).or_insert_with(|| rfc3339(ts));
+        }
+    }
+    map
+}
+
+/// "Finlayson, James Gordon" → "James Gordon Finlayson"；无逗号则原样。
+fn display_author(name: &str) -> String {
+    match name.split_once(", ") {
+        Some((last, first)) => format!("{first} {last}"),
+        None => name.to_string(),
+    }
+}
+
+/// 把 "Mar 10, 2007" 这类英文日期按目标语言本地化；无法解析则原样返回。
+fn localize_date(value: &str, lang: &str) -> String {
+    if lang != "zh" || value.is_empty() {
+        return value.to_string();
+    }
+    let months = [
+        ("january", 1),
+        ("february", 2),
+        ("march", 3),
+        ("april", 4),
+        ("may", 5),
+        ("june", 6),
+        ("july", 7),
+        ("august", 8),
+        ("september", 9),
+        ("october", 10),
+        ("november", 11),
+        ("december", 12),
+    ];
+    let cleaned = value.replace(',', " ");
+    let parts: Vec<&str> = cleaned.split_whitespace().collect();
+    if parts.len() < 3 {
+        return value.to_string();
+    }
+    let month = parts[0].to_lowercase();
+    let month = months
+        .iter()
+        .find(|(name, _)| *name == month || name[..3] == month)
+        .map(|(_, n)| *n);
+    let day = parts[1].parse::<u32>().ok();
+    let year = parts[2].parse::<i32>().ok();
+    match (month, day, year) {
+        (Some(m), Some(d), Some(y)) => format!("{y}年{m}月{d}日"),
+        _ => value.to_string(),
+    }
+}
+
+fn rfc3339(ts: i64) -> String {
+    let days = ts.div_euclid(86_400);
+    let secs = ts.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        y,
+        m,
+        d,
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
+/// Howard Hinnant 的 civil_from_days。
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn write_homepage(docs: &Path, out: &Path, lang: &str, git_times: &HashMap<String, String>) -> Result<(), String> {
+    let (src, full_rel) = if lang == "zh" {
+        (docs.join("README.md"), "README.md".to_string())
+    } else {
+        (docs.join("en").join("README.md"), "en/README.md".to_string())
+    };
     let raw = fs::read_to_string(&src).map_err(|e| e.to_string())?;
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     let (_, body) = split_front_matter(raw);
-    let (body, _counts) = transform(body, "README.md", docs);
-    let title = first_h1(&body).unwrap_or_else(|| "斯坦福哲学百科全书简体中文版".to_string());
+    let mut ids = HashMap::new();
+    let (body, _counts) = transform(body, &full_rel, docs, &mut ids);
+    let title = first_h1(&body).unwrap_or_else(|| {
+        if lang == "zh" {
+            "斯坦福哲学百科全书简体中文版".to_string()
+        } else {
+            "Stanford Encyclopedia of Philosophy".to_string()
+        }
+    });
     let mut s = String::new();
     s.push_str("+++\n");
     s.push_str(&format!("title = {}\n", toml_string(&title)));
     s.push_str("template = \"index.html\"\n");
+    s.push_str("sort_by = \"none\"\n");
+    if lang == "zh" {
+        s.push_str("aliases = [\"/zh/\"]\n");
+    }
+    let _ = git_times;
+    s.push_str(&format!("\n[extra]\nlang = {}\nsource = {}\n", toml_string(lang), toml_string(&full_rel)));
     s.push_str("+++\n\n");
     s.push_str(&body);
     if !body.ends_with('\n') {
         s.push('\n');
     }
-    fs::write(out.join("_index.md"), s).map_err(|e| e.to_string())
+    let dest = out.join(if lang == "zh" { "_index.md" } else { "_index.en.md" });
+    fs::write(dest, s).map_err(|e| e.to_string())
 }
 
+fn staged_name(rel: &Path, lang: &str) -> (PathBuf, bool) {
+    let name = rel.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let is_readme = name == "README.md" || name == "index.md";
+    let parent = rel.parent().unwrap_or(Path::new(""));
+    let file = if is_readme {
+        PathBuf::from("_index.md")
+    } else {
+        let stem = rel.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
+        PathBuf::from(format!("{}.md", slug_component(stem)))
+    };
+    let file = if lang == "en" {
+        let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("_index");
+        PathBuf::from(format!("{stem}.en.md"))
+    } else {
+        file
+    };
+    (parent.join(file), is_readme)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn stage_lang(
     docs: &Path,
     out: &Path,
     lang: &str,
     summary: &Summary,
     versions: &HashMap<String, Version>,
-    dirs: &mut BTreeSet<String>,
-    index_dirs: &mut BTreeSet<String>,
+    git_times: &HashMap<String, String>,
+    dirs: &mut BTreeSet<(String, String)>,
+    index_dirs: &mut BTreeSet<(String, String)>,
     stats: &mut Stats,
 ) -> Result<(), String> {
     let root = docs.join(lang);
     if !root.is_dir() {
         return Ok(());
     }
-    let out_lang = out.join(lang);
-    fs::create_dir_all(&out_lang).map_err(|e| e.to_string())?;
-    walk_dir(&root, &root, docs, out, lang, summary, versions, dirs, index_dirs, stats)
+    walk_dir(&root, &root, docs, out, lang, summary, versions, git_times, dirs, index_dirs, stats)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -309,8 +466,9 @@ fn walk_dir(
     lang: &str,
     summary: &Summary,
     versions: &HashMap<String, Version>,
-    dirs: &mut BTreeSet<String>,
-    index_dirs: &mut BTreeSet<String>,
+    git_times: &HashMap<String, String>,
+    dirs: &mut BTreeSet<(String, String)>,
+    index_dirs: &mut BTreeSet<(String, String)>,
     stats: &mut Stats,
 ) -> Result<(), String> {
     let mut entries: Vec<_> = fs::read_dir(dir)
@@ -327,7 +485,7 @@ fn walk_dir(
             if name == "assets" {
                 continue;
             }
-            walk_dir(&path, root, docs, out, lang, summary, versions, dirs, index_dirs, stats)?;
+            walk_dir(&path, root, docs, out, lang, summary, versions, git_times, dirs, index_dirs, stats)?;
             continue;
         }
         if path.extension().and_then(|s| s.to_str()) != Some("md") {
@@ -341,30 +499,19 @@ fn walk_dir(
         if name.starts_with("SUMMARY") {
             continue;
         }
-        let full_rel = format!("{}/{}", lang, rel.to_string_lossy().replace('\\', "/"));
-
-        let is_readme = name == "README.md" || name == "index.md";
-        if is_readme {
-            let parent = rel.parent().unwrap_or(Path::new(""));
-            if !parent.as_os_str().is_empty() {
-                index_dirs.insert(format!("{lang}/{}", parent.to_string_lossy().replace('\\', "/")));
-            }
+        // 语言根目录的 README 由 write_homepage 统一处理，避免重复覆盖 _index
+        if dir == root && name == "README.md" {
+            continue;
         }
-        let staged_rel = if is_readme {
-            let parent = rel.parent().unwrap_or(Path::new(""));
-            parent.join("_index.md")
-        } else {
-            rel.clone()
-        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let full_rel = format!("{lang}/{rel_str}");
+        let dir_rel = rel.parent().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
 
-        // 登记父目录（用于生成 section _index.md）
-        if let Some(parent) = staged_rel.parent() {
-            if !parent.as_os_str().is_empty() {
-                let parent_str = parent.to_string_lossy().replace('\\', "/");
-                if parent_str != lang {
-                    dirs.insert(format!("{lang}/{parent_str}"));
-                }
-            }
+        let (staged_rel, is_readme) = staged_name(&rel, lang);
+        if is_readme {
+            index_dirs.insert((dir_rel.clone(), lang.to_string()));
+        } else if !dir_rel.is_empty() {
+            dirs.insert((dir_rel.clone(), lang.to_string()));
         }
 
         let raw = fs::read_to_string(&path).map_err(|e| format!("{full_rel}: {e}"))?;
@@ -380,31 +527,54 @@ fn walk_dir(
 
         let weight = summary.weight.get(&normalize_path(&full_rel)).copied();
         let ver = versions.get(&normalize_path(&full_rel)).cloned();
+        let updated = git_times.get(&normalize_path(&full_rel)).cloned();
 
-        let (body_out, counts) = transform(body, &full_rel, docs);
+        let mut ids = HashMap::new();
+        let (body_out, counts) = transform(body, &full_rel, docs, &mut ids);
 
-        let mut s = String::with_capacity(body_out.len() + 320);
+        let sort_by = if lang == "zh" { "weight" } else { "title" };
+        let mut s = String::with_capacity(body_out.len() + 420);
         s.push_str("+++\n");
         s.push_str(&format!("title = {}\n", toml_string(&title)));
         if is_readme {
-            s.push_str("template = \"section.html\"\nsort_by = \"title\"\n");
+            s.push_str(&format!("template = \"section.html\"\nsort_by = \"{sort_by}\"\n"));
+            if lang == "zh" && !dir_rel.is_empty() {
+                s.push_str(&format!("aliases = [\"/zh/{dir_rel}/\"]\n"));
+            }
         } else {
             s.push_str("template = \"page.html\"\n");
+            if let Some(p) = url_for(&format!("{lang}/{rel_str}")) {
+                let p = p.trim_matches('/').to_string();
+                s.push_str(&format!("path = {}\n", toml_string(&p)));
+            }
             if lang == "zh" {
                 let w = weight.unwrap_or(1_000_000);
                 s.push_str(&format!("weight = {w}\n"));
+                if let Some(p) = url_for(&format!("{lang}/{rel_str}")) {
+                    s.push_str(&format!("aliases = [\"/zh{}\"]\n", p));
+                }
+            }
+        }
+        if !is_readme {
+            if let Some(t) = &updated {
+                s.push_str(&format!("updated = {}\n", toml_string(t)));
+                stats.updated += 1;
             }
         }
         s.push_str("\n[extra]\n");
         s.push_str(&format!("lang = {}\n", toml_string(lang)));
         s.push_str(&format!("source = {}\n", toml_string(&full_rel)));
         if let Some(v) = &ver {
+            if !v.authors.is_empty() {
+                let list = v.authors.iter().map(|a| toml_string(&display_author(a))).collect::<Vec<_>>().join(", ");
+                s.push_str(&format!("authors = [{}]\n", list));
+            }
             if !v.source_url.is_empty() || !v.sha256.is_empty() {
                 s.push_str("\n[extra.version]\n");
                 s.push_str(&format!("source_url = {}\n", toml_string(&v.source_url)));
-                s.push_str(&format!("edition = {}\n", toml_string(&v.edition)));
-                s.push_str(&format!("first_published = {}\n", toml_string(&v.first_published)));
-                s.push_str(&format!("substantive_revision = {}\n", toml_string(&v.substantive_revision)));
+                s.push_str(&format!("edition = {}\n", toml_string(&localize_date(&v.edition, lang))));
+                s.push_str(&format!("first_published = {}\n", toml_string(&localize_date(&v.first_published, lang))));
+                s.push_str(&format!("substantive_revision = {}\n", toml_string(&localize_date(&v.substantive_revision, lang))));
                 s.push_str(&format!("sha256 = {}\n", toml_string(&v.sha256)));
             }
         }
@@ -414,14 +584,12 @@ fn walk_dir(
             s.push('\n');
         }
 
-        let dest = out.join(lang).join(&staged_rel);
+        let dest = out.join(&staged_rel);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         fs::write(&dest, s).map_err(|e| format!("{full_rel}: {e}"))?;
-        if is_readme {
-            // section index 另行统一生成时会被覆盖；这里仅写入 en 落地页内容
-        } else {
+        if !is_readme {
             stats.pages += 1;
         }
         stats.md_links += counts.md_links;
@@ -429,25 +597,19 @@ fn walk_dir(
         stats.unresolved += counts.unresolved;
         stats.sup += counts.sup;
         stats.sub += counts.sub;
+        stats.ids += counts.ids;
     }
     Ok(())
 }
 
-fn write_sections(out: &Path, dirs: &BTreeSet<String>, index_dirs: &BTreeSet<String>, summary: &Summary) -> Result<(), String> {
-    // 顶层 zh / en（若已由 README/index.md 映射则跳过）
-    for lang in ["zh", "en"] {
-        if index_dirs.contains(lang) {
-            continue;
-        }
-        let title = if lang == "zh" { "中文" } else { "English" };
-        let body = format!(
-            "+++\ntitle = \"{title}\"\ntemplate = \"section.html\"\nsort_by = \"title\"\n+++\n"
-        );
-        fs::write(out.join(lang).join("_index.md"), body).map_err(|e| e.to_string())?;
-    }
-    // 各级目录 section
-    for dir in dirs {
-        if index_dirs.contains(dir) {
+fn write_sections(
+    out: &Path,
+    dirs: &BTreeSet<(String, String)>,
+    index_dirs: &BTreeSet<(String, String)>,
+    summary: &Summary,
+) -> Result<(), String> {
+    for (dir, lang) in dirs {
+        if index_dirs.contains(&(dir.clone(), lang.clone())) {
             continue;
         }
         let last = dir.rsplit('/').next().unwrap_or(dir);
@@ -457,28 +619,37 @@ fn write_sections(out: &Path, dirs: &BTreeSet<String>, index_dirs: &BTreeSet<Str
         } else if let Some(g) = summary.group_title.get(last) {
             title = g.clone();
         }
-        let sort = if dir.starts_with("zh/") { "weight" } else { "title" };
-        let body = format!(
-            "+++\ntitle = \"{}\"\ntemplate = \"section.html\"\nsort_by = \"{sort}\"\n+++\n",
+        let sort_by = if lang == "zh" { "weight" } else { "title" };
+        let file = if lang == "zh" { "_index.md" } else { "_index.en.md" };
+        let mut body = format!(
+            "+++\ntitle = \"{}\"\ntemplate = \"section.html\"\nsort_by = \"{sort_by}\"\n",
             title.replace('"', "\\\"")
         );
-        fs::write(out.join(dir).join("_index.md"), body).map_err(|e| e.to_string())?;
+        if lang == "zh" {
+            body.push_str(&format!("aliases = [\"/zh/{dir}/\"]\n"));
+        }
+        body.push_str("+++\n");
+        let dest = out.join(dir).join(file);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&dest, body).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-fn hardlink_assets(docs: &Path, static_dir: &Path) -> Result<(), String> {
-    // 公开静态物：favicon、logo、mathjax
+fn copy_assets(docs: &Path, static_dir: &Path) -> Result<(), String> {
+    // 站点自有静态物：favicon、logo（MathJax 在主题仓）
     let public = docs.join("public");
     if public.is_dir() {
         fs::create_dir_all(static_dir).map_err(|e| e.to_string())?;
         copy_dir(&public, static_dir)?;
     }
-    // 词条图片：/en/assets/... 与 /zh/assets/...
-    for lang in ["en", "zh"] {
+    // 词条图片：zh → /assets/...，en → /en/assets/...
+    for lang in ["zh", "en"] {
         let src = docs.join(lang).join("assets");
         if src.is_dir() {
-            let dst = static_dir.join(lang).join("assets");
+            let dst = if lang == "zh" { static_dir.join("assets") } else { static_dir.join("en").join("assets") };
             fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
             copy_dir(&src, &dst)?;
         }
@@ -551,8 +722,141 @@ fn toml_string(s: &str) -> String {
     out
 }
 
-fn transform(body: &str, full_rel: &str, repo: &Path) -> (String, Counts) {
-    let mut counts = Counts { md_links: 0, rewritten: 0, unresolved: 0, sup: 0, sub: 0 };
+/// URL 片段：小写，保留 a-z0-9、连字符与下划线；其余折叠成单个连字符。
+fn slug_component(s: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if ch == '-' || ch == '_' {
+            out.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        out.push_str("untitled");
+    }
+    out
+}
+
+/// 标题锚点：接近 VitePress 的 slugify——保留中日韩字符，空格转连字符。
+fn heading_slug(s: &str) -> String {
+    let mut out = String::new();
+    let mut pending_dash = false;
+    for ch in s.chars() {
+        if ch.is_alphanumeric() {
+            if pending_dash && !out.is_empty() {
+                out.push('-');
+            }
+            pending_dash = false;
+            for c in ch.to_lowercase() {
+                out.push(c);
+            }
+        } else if ch.is_whitespace() {
+            pending_dash = true;
+        } else if ch == '-' || ch == '_' {
+            if pending_dash && !out.is_empty() {
+                out.push('-');
+            }
+            pending_dash = false;
+            out.push(ch);
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+/// 去掉标题里的行内标记，供 slug 使用。
+fn plain_heading(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '[' => {
+                if i + 1 < chars.len() && chars[i + 1] == '^' {
+                    i += 2;
+                    while i < chars.len() && chars[i] != ']' {
+                        i += 1;
+                    }
+                    i += 1;
+                } else {
+                    i += 1;
+                }
+            }
+            ']' => {
+                i += 1;
+                if i < chars.len() && chars[i] == '(' {
+                    i += 1;
+                    while i < chars.len() && chars[i] != ')' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            '`' | '*' | '_' | '~' => {
+                i += 1;
+            }
+            '<' => {
+                i += 1;
+                while i < chars.len() && chars[i] != '>' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn heading_with_id(line: &str, ids: &mut HashMap<String, usize>) -> Option<String> {
+    let trimmed_end = line.trim_end_matches('\n');
+    let has_newline = trimmed_end.len() != line.len();
+    let body = trimmed_end.trim_end();
+    let hashes = body.chars().take_while(|c| *c == '#').count();
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    let rest = &body[hashes..];
+    if !rest.starts_with(' ') && !rest.starts_with('\t') {
+        return None;
+    }
+    let text = rest.trim_start();
+    if text.is_empty() {
+        return None;
+    }
+    if text.ends_with('}') && text.rfind("{#").is_some() {
+        return None;
+    }
+    let base = heading_slug(&plain_heading(text));
+    let base = if base.is_empty() { "section".to_string() } else { base };
+    let count = ids.entry(base.clone()).or_insert(0);
+    let id = if *count == 0 { base.clone() } else { format!("{base}-{count}") };
+    *count += 1;
+    let mut result = format!("{} {}", "#".repeat(hashes), text);
+    result.push_str(&format!(" {{#{id}}}"));
+    if has_newline {
+        result.push('\n');
+    }
+    Some(result)
+}
+
+fn transform(body: &str, full_rel: &str, repo: &Path, ids: &mut HashMap<String, usize>) -> (String, Counts) {
+    let mut counts = Counts { md_links: 0, rewritten: 0, unresolved: 0, sup: 0, sub: 0, ids: 0 };
     let mut out = String::with_capacity(body.len() + 128);
     let mut in_fence = false;
     let mut fence_marker = String::new();
@@ -574,6 +878,14 @@ fn transform(body: &str, full_rel: &str, repo: &Path) -> (String, Counts) {
             out.push_str(line);
             continue;
         }
+        let mut owned = String::new();
+        let line: &str = if let Some(h) = heading_with_id(line, ids) {
+            counts.ids += 1;
+            owned.push_str(&h);
+            &owned
+        } else {
+            line
+        };
         for (idx, segment) in line.split('`').enumerate() {
             if idx > 0 {
                 out.push('`');
@@ -638,15 +950,19 @@ fn transform_segment(seg: &str, full_rel: &str, repo: &Path, counts: &mut Counts
             let is_md = target.ends_with(".md") || target.contains(".md#");
             if is_md {
                 counts.md_links += 1;
-                if let Some(new_target) = resolve_link(target, full_rel, repo) {
-                    out.push_str("](");
-                    out.push_str(&new_target);
-                    out.push_str(suffix);
-                    out.push(')');
+            }
+            if let Some(new_target) = resolve_target(target, full_rel, repo) {
+                out.push_str("](");
+                out.push_str(&new_target);
+                out.push_str(suffix);
+                out.push(')');
+                if is_md {
                     counts.rewritten += 1;
-                    i = abs + 2 + close + 1;
-                    continue;
                 }
+                i = abs + 2 + close + 1;
+                continue;
+            }
+            if is_md {
                 counts.unresolved += 1;
             }
             out.push_str(&seg[abs..abs + 2 + close + 1]);
@@ -670,22 +986,22 @@ fn split_target(inside: &str) -> (&str, &str) {
         })
 }
 
-fn resolve_link(target: &str, full_rel: &str, repo: &Path) -> Option<String> {
+fn resolve_target(target: &str, full_rel: &str, repo: &Path) -> Option<String> {
     let (path_part, anchor) = match target.split_once('#') {
         Some((p, a)) => (p, Some(a)),
         None => (target, None),
     };
     if path_part.is_empty()
         || path_part.starts_with('/')
+        || path_part.starts_with('#')
         || path_part.contains("://")
         || path_part.starts_with("mailto:")
-        || path_part.starts_with('#')
+        || path_part.starts_with("tel:")
+        || path_part.starts_with("data:")
     {
         return None;
     }
-    if !path_part.ends_with(".md") {
-        return None;
-    }
+    let is_md = path_part.ends_with(".md");
     let base = Path::new(full_rel).parent().unwrap_or(Path::new(""));
     let joined = base.join(path_part);
     let normalized = normalize(&joined)?;
@@ -698,17 +1014,54 @@ fn resolve_link(target: &str, full_rel: &str, repo: &Path) -> Option<String> {
     if !repo.join(&normalized).is_file() {
         return None;
     }
-    let normalized = if normalized.ends_with("/README.md") {
-        normalized.replace("/README.md", "/_index.md")
+    let mut url = if is_md {
+        url_for(&normalized)?
     } else {
-        normalized
+        // 静态资源：zh/<rest> → /<rest>，en/<rest> → /en/<rest>
+        let (lang, rest) = normalized.split_once('/')?;
+        if lang == "zh" {
+            format!("/{rest}")
+        } else {
+            format!("/en/{rest}")
+        }
     };
-    let mut out = format!("@/{normalized}");
     if let Some(anchor) = anchor {
-        out.push('#');
-        out.push_str(anchor);
+        url.push('#');
+        url.push_str(anchor);
     }
-    Some(out)
+    Some(url)
+}
+
+/// 源文件（zh/a/foo.md）→ 站点 URL（/a/foo/，en 加 /en 前缀）。
+fn url_for(norm: &str) -> Option<String> {
+    let (lang, rest) = norm.split_once('/')?;
+    if lang != "zh" && lang != "en" {
+        return None;
+    }
+    let rest = rest.strip_suffix(".md")?;
+    let (dir, stem) = match rest.rsplit_once('/') {
+        Some((d, s)) => (d, s),
+        None => ("", rest),
+    };
+    let is_section = stem == "README" || stem == "index";
+    let mut path = String::from("/");
+    if lang == "en" {
+        path.push_str("en/");
+    }
+    if !dir.is_empty() {
+        for part in dir.split('/') {
+            if part.is_empty() {
+                continue;
+            }
+            path.push_str(&slug_component(part));
+            path.push('/');
+        }
+    }
+    if !is_section {
+        path.push_str(&slug_component(stem));
+        path.push('/');
+    }
+    Some(path)
 }
 
 fn normalize(path: &Path) -> Option<String> {

@@ -1,6 +1,4 @@
 base_url = "https://taophilosophy.github.io/"
-title = "斯坦福哲学百科全书简体中文版"
-description = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目阅读站。"
 default_language = "zh"
 theme = "zola-sep"
 
@@ -27,24 +25,101 @@ anchors = "safe"
 internal_level = "error"
 external_level = "warn"
 
+[translations]
+skip = "跳到正文"
+menu = "打开目录"
+topnav = "顶部导航"
+language = "语言"
+search = "搜索"
+theme_toggle = "切换深浅色"
+catalog = "目录"
+toc = "本页目录"
+subsections = "子卷"
+entries = "条目"
+site = "站点"
+theme = "主题"
+issues = "问题反馈"
+license = "许可"
+home = "首页"
+footer_note = "Zola 版 SEP 阅读站主题"
+footer_disclaimer = "非官方站点，与斯坦福大学或《斯坦福哲学百科全书》无隶属关系。"
+search_placeholder = "搜索词条、术语或卷册…"
+search_hint = "输入关键词开始搜索。索引由 Pagefind 生成。"
+search_foot = "Pagefind · 中文分词 · 结果按相关度排序"
+close = "关闭"
+updated = "最后更新"
+nav_home = "首页"
+nav_catalog = "分类目录"
+nav_glossary = "术语表"
+version_translated = "译自"
+version_mirror = "SEP 英文原文镜像"
+first_published = "首发"
+substantive_revision = "实质修订"
+authors = "作者"
+edit_page = "在 GitHub 编辑此页"
+
+[languages.zh]
+title = "斯坦福哲学百科全书简体中文版"
+description = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目阅读站。"
+
+[languages.en]
+title = "Stanford Encyclopedia of Philosophy — English Source"
+description = "English source text mirrored for the SEP-CN translation project."
+
+[languages.en.translations]
+skip = "Skip to content"
+menu = "Open catalog"
+topnav = "Top navigation"
+language = "Language"
+search = "Search"
+theme_toggle = "Toggle theme"
+catalog = "Catalog"
+toc = "On this page"
+subsections = "Volumes"
+entries = "Entries"
+site = "Site"
+theme = "Theme"
+issues = "Issues"
+license = "License"
+home = "Home"
+footer_note = "A Zola theme for the SEP-CN reading site"
+footer_disclaimer = "Unofficial site; not affiliated with Stanford University or the Stanford Encyclopedia of Philosophy."
+search_placeholder = "Search entries, terms or volumes…"
+search_hint = "Type to search. Index built by Pagefind."
+search_foot = "Pagefind · ranked by relevance"
+close = "Close"
+updated = "Last updated"
+nav_home = "Home"
+nav_catalog = "Catalog"
+nav_glossary = "Glossary"
+version_translated = "Translated from"
+version_mirror = "Mirror of the SEP English original"
+first_published = "First published"
+substantive_revision = "Substantive revision"
+authors = "Authors"
+edit_page = "Edit this page on GitHub"
+
 [extra]
-brand = "SEP CN 主题"
+brand = "斯坦福哲学百科全书"
+edit_base = "https://github.com/taophilosophy/SEP-CN/edit/main/"
 tagline = "斯坦福哲学百科全书简体中文翻译项目"
 description = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目：按卷册阅读，含原文镜像、术语表与版本钉。"
 github = "https://github.com/taophilosophy/SEP-CN"
 license = "CC BY-NC-SA 4.0"
 
 [[extra.nav]]
-text = "首页"
+key = "nav_home"
 path = "@/_index.md"
 
 [[extra.nav]]
-text = "分类目录"
-path = "@/zh/mu-lu-s.md"
+key = "nav_catalog"
+url = "/mu-lu-s/"
+langs = ["zh"]
 
 [[extra.nav]]
-text = "术语表"
-path = "@/zh/shu-yu-biao.md"
+key = "nav_glossary"
+url = "/shu-yu-biao/"
+langs = ["zh"]
 
 [[extra.nav]]
 text = "GitHub"
@@ -52,4 +127,3 @@ url = "https://github.com/taophilosophy/SEP-CN"
 
 [extra.sep]
 show_toc = true
-banner = "斯坦福哲学百科全书 · 简体中文"
