@@ -496,7 +496,8 @@ fn walk_dir(
             Err(_) => continue,
         };
         let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if name.starts_with("SUMMARY") {
+        let is_summary = name == "SUMMARY.md" && lang == "zh";
+        if name.starts_with("SUMMARY") && !is_summary {
             continue;
         }
         // 语言根目录的 README 由 write_homepage 统一处理，避免重复覆盖 _index
@@ -520,12 +521,15 @@ fn walk_dir(
         let (fm_title, body) = split_front_matter(raw);
 
         let summary_title = summary.title.get(&normalize_path(&full_rel)).cloned();
-        let title = clean_title(
-            &fm_title
-                .filter(|t| !t.trim().is_empty())
-                .or_else(|| summary_title.clone())
-                .unwrap_or_else(|| first_h1(body).unwrap_or_else(|| stem(&path))),
-        );
+        let raw_title = fm_title
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| summary_title.clone())
+            .unwrap_or_else(|| first_h1(body).unwrap_or_else(|| stem(&path)));
+        let title = if is_summary {
+            "SEP 原版中文目录".to_string()
+        } else {
+            localize_title(&clean_title(&raw_title), lang)
+        };
 
         let weight = summary.weight.get(&normalize_path(&full_rel)).copied();
         let ver = versions.get(&normalize_path(&full_rel)).cloned();
@@ -566,6 +570,9 @@ fn walk_dir(
         s.push_str("\n[extra]\n");
         s.push_str(&format!("lang = {}\n", toml_string(lang)));
         s.push_str(&format!("source = {}\n", toml_string(&full_rel)));
+        if is_summary {
+            s.push_str("hidden = true\n");
+        }
         if let Some(v) = &ver {
             if !v.authors.is_empty() {
                 let list = v.authors.iter().map(|a| toml_string(&display_author(a))).collect::<Vec<_>>().join(", ");
@@ -699,6 +706,26 @@ fn split_front_matter(raw: &str) -> (Option<String>, &str) {
 
 /// 去掉标题末尾的作者括注（ASCII 括号），如 "溯因 Abduction (Igor Douven)"。
 /// 全角括号保留：它标记 supplement 页面类型（如 "…（supplement）"）。
+/// 末尾全角括注本地化：`（supplement）` → zh `（补充材料）` / en `(Supplement)`。
+fn localize_title(title: &str, lang: &str) -> String {
+    if !title.ends_with('）') {
+        return title.to_string();
+    }
+    let Some(open) = title.rfind('（') else {
+        return title.to_string();
+    };
+    let inner = &title[open + '（'.len_utf8()..title.len() - '）'.len_utf8()];
+    if !inner.trim().eq_ignore_ascii_case("supplement") {
+        return title.to_string();
+    }
+    let head = &title[..open];
+    if lang == "zh" {
+        format!("{head}（补充材料）")
+    } else {
+        format!("{head} (Supplement)")
+    }
+}
+
 fn clean_title(title: &str) -> String {
     let t = title.trim();
     if !t.ends_with(')') {
@@ -1031,6 +1058,12 @@ fn resolve_target(target: &str, full_rel: &str, repo: &Path) -> Option<String> {
     let normalized = normalize(&joined)?;
     if !(normalized.starts_with("en/") || normalized.starts_with("zh/")) {
         return None;
+    }
+    if normalized == "zh/SUMMARY.md" {
+        return Some("/summary/".to_string());
+    }
+    if normalized == "README.md" {
+        return Some("/".to_string());
     }
     if normalized.ends_with("/SUMMARY.md") || normalized.ends_with("/SUMMARY-en.md") {
         return None;
