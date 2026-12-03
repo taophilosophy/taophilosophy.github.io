@@ -4,8 +4,6 @@
 
 ### Linux ###
 *~
-.vitepress/dist
-.vitepress/cache
 
 # temporary files which can be created if a process still has a handle open of a deleted file
 .fuse_hidden*
@@ -222,4 +220,10 @@ $RECYCLE.BIN/
 
 # End of https://www.toptal.com/developers/gitignore/api/windows,linux,node,yarn,vue,vuejs
 
-bun.lock
+
+# Zola 生成物
+content/
+public/
+builder/target/
+
+static/

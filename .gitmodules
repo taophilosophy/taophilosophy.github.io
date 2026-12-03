@@ -2,3 +2,7 @@
 	path = docs
 	url = https://github.com/taophilosophy/SEP-CN.git
 	branch = main
+[submodule "themes/zola-sep"]
+	path = themes/zola-sep
+	url = https://github.com/taophilosophy/zola-sep
+	branch = main

@@ -1,0 +1,53 @@
+base_url = "https://taophilosophy.github.io/"
+title = "斯坦福哲学百科全书简体中文版"
+description = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目阅读站。"
+default_language = "zh"
+theme = "zola-sep"
+
+compile_sass = false
+build_search_index = false
+generate_feeds = false
+generate_sitemap = true
+generate_robots_txt = true
+
+skip_content_templating = ["**/*.md"]
+
+[markdown]
+bottom_footnotes = true
+smart_punctuation = false
+insert_anchor_links = "right"
+
+[slugify]
+paths = "safe"
+anchors = "safe"
+
+[link_checker]
+internal_level = "error"
+external_level = "warn"
+
+[extra]
+brand = "SEP CN 主题"
+tagline = "斯坦福哲学百科全书简体中文翻译项目"
+description = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目：按卷册阅读，含原文镜像、术语表与版本钉。"
+github = "https://github.com/taophilosophy/SEP-CN"
+license = "CC BY-NC-SA 4.0"
+
+[[extra.nav]]
+text = "首页"
+path = "@/_index.md"
+
+[[extra.nav]]
+text = "分类目录"
+path = "@/zh/mu-lu-s.md"
+
+[[extra.nav]]
+text = "术语表"
+path = "@/zh/shu-yu-biao.md"
+
+[[extra.nav]]
+text = "GitHub"
+url = "https://github.com/taophilosophy/SEP-CN"
+
+[extra.sep]
+show_toc = true
+banner = "斯坦福哲学百科全书 · 简体中文"

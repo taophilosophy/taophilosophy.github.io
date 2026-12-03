@@ -1,25 +1,56 @@
 # taophilosophy.github.io
 
-**Please do not submit any PR to submodules of this project! It should be submitted to <https://github.com/taophilosophy/SEP-CN>**
+**请勿向本仓的子模块提交 PR；内容与主题的 PR 请分别提交到 <https://github.com/taophilosophy/SEP-CN> 与 <https://github.com/taophilosophy/zola-sep>。**
 
-## 架构模式
+## 架构
 
-gitbook.io（可以编辑、修改、创建目录和文本内容，与 GitHub 双向同步，并且提供网页预览，有子域名） <--> GitHub A（使用 GitHub Action 推送 B） --> GitHub B（作为子目录，即 docs，使用 GitHub Action 编译推送，也可以推到自己的服务器） --> GitHub Page （B 的 page）。
+本仓是 GitHub Pages 构建壳：
 
-## 构建入口与依赖（ADR-0055，SEP-CN 侧）
+- `docs/`：SEP-CN 内容子模块（`zh/`、`en/`、`baseline/`、`public/`）。
+- `themes/zola-sep`：主题子模块（钉提交；主题只读 front matter 与 section 树）。
+- `builder/`：Rust 内容构建器，把 `docs/` 暂存为 Zola `content/`，并注入标题、`lang`、版本钉、SUMMARY 权重。
+- `zola.toml`：站点配置；`content/`、`static/`、`public/` 均为构建产物（gitignore）。
 
-本仓是**构建壳**：`docs/` 是指向 <https://github.com/taophilosophy/SEP-CN> 的子模块，站点的 `public/`、`.vitepress/`（配置层与主题层）全在子模块里；本仓只持有依赖清单、锁文件与 Pages 工作流。
+```text
+docs/（子模块） ──► builder（Rust） ──► content/ + static/
+                                      │
+                                      ▼
+                                  zola build ──► public/ ──► Pagefind ──► Pages
+```
+
+## 本地构建
+
+前置：Bun ≥ 1.4、Rust stable、Zola 0.23.6（二进制需在 `PATH`）。
 
 ```sh
 git clone --recurse-submodules https://github.com/taophilosophy/taophilosophy.github.io
-cd taophilosophy.github.io && bun install
-bun run dev      # VitePress root = docs，http://<局域网 IP>:81
-bun run build    # → docs/.vitepress/dist
-bun run preview
+cd taophilosophy.github.io
+bun install
+bun run build        # builder → zola build → pagefind
+bun run serve        # zola serve，本地预览
 ```
 
-* 依赖只在本仓 `package.json` 声明（VitePress 2.0.0-alpha.21、pagefind 插件、MathJax 4.1.3、霞鹜文楷字体包、littlefoot）；子模块不装依赖、不持 `package.json`。
-* 构建前置由本仓脚本调用子模块里的 `docs/.vitepress/prepare-assets.mjs`（MathJax 离线资源）与 `prepare-gitstamps.mjs`（页脚时间戳），二者与 cwd 解耦。
-* 工作流在构建前 `cp docs/README.md docs/index.md`：VitePress 把 `README.md` 编成 `README.html`，Pages 站点根需要 `index.html`。
-* 内容布局（2026-11-27 起）：`docs/zh/` 为中文正文与登记册（`zh/SUMMARY.md`、`zh/mu-lu-s.md`、`zh/shu-yu-biao.md`、`zh/ren-ming-biao.md`、`zh/PROGRESS.md` 等）；`docs/en/` 为英文 Markdown 镜像；`docs/html/` 为原始 HTML。站点 URL 相应为 `/zh/…` 与 `/en/…`，构建命令与分片名不变。
-* 要预览子模块的**本地工作树**：把 `docs/` 换成目录联接（Windows `mklink /J docs C:\...\SEP-CN`；Linux `ln -sfn /path/SEP-CN docs`）后再 `bun run dev`。注意 VitePress 会解析真实路径，目录联接只用于人工 dev 预览，CI 一律用真实子模块检出。
+`bun run build` 的三段可单独跑：
+
+```sh
+bun run build:content   # cargo run --release --manifest-path builder/Cargo.toml
+bun run build:site      # zola build
+bun run build:search    # pagefind --site public
+```
+
+## 部署
+
+`.github/workflows/deploy.yml`：
+
+- `schedule`（:07/:37）拉 `docs` 子模块到上游最新；指针有变才构建。
+- `workflow_dispatch` 的 `sync_docs=true` 手动拉取并部署；`false` 按当前指针重放。
+- 主题子模块**不参与 sync**，始终钉在提交上。
+- 构建链：Bun 安装依赖 → Rust builder → Zola → Pagefind → `upload-pages-artifact` → `deploy-pages`。
+
+## 内容布局
+
+- `docs/zh/`：中文正文与登记册（`SUMMARY.md`、`mu-lu-s.md`、`shu-yu-biao.md`、`ren-ming-biao.md`、`PROGRESS.md` 等）。
+- `docs/en/`：英文 Markdown 镜像。
+- `docs/html/`：原始 HTML（冻结，ADR-0062）。
+- `docs/public/`：站点静态源（favicon、logo、MathJax）；builder 复制到 `static/` 后由 Zola 发布。
+- URL：`/zh/…` 与 `/en/…`；词条为目录式 URL（如 `/zh/a/abduction/`），不做旧 `.html` 迁移。
