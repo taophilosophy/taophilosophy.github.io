@@ -10,7 +10,7 @@
   "description": "构建壳：docs/ 为 SEP-CN 子模块；Zola + Rust 构建器 + Pagefind",
   "scripts": {
     "build:content": "cargo run --release --manifest-path builder/Cargo.toml -- --docs docs --out content --static static",
-    "build:site": "zola build",
+    "build:site": "zola build --minify",
     "build:search": "pagefind --site public",
     "build": "bun run build:content && bun run build:site && bun run build:search",
     "serve": "zola serve"
