@@ -5,6 +5,7 @@ default_language = "zh"
 theme = "zola-sep"
 
 compile_sass = false
+hard_link_static = true
 build_search_index = false
 generate_feeds = false
 generate_sitemap = true
@@ -14,6 +15,7 @@ skip_content_templating = ["**/*.md"]
 
 [markdown]
 bottom_footnotes = true
+lazy_async_image = true
 smart_punctuation = false
 insert_anchor_links = "right"
 
