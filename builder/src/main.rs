@@ -520,10 +520,12 @@ fn walk_dir(
         let (fm_title, body) = split_front_matter(raw);
 
         let summary_title = summary.title.get(&normalize_path(&full_rel)).cloned();
-        let title = fm_title
-            .filter(|t| !t.trim().is_empty())
-            .or_else(|| summary_title.clone())
-            .unwrap_or_else(|| first_h1(body).unwrap_or_else(|| stem(&path)));
+        let title = clean_title(
+            &fm_title
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| summary_title.clone())
+                .unwrap_or_else(|| first_h1(body).unwrap_or_else(|| stem(&path))),
+        );
 
         let weight = summary.weight.get(&normalize_path(&full_rel)).copied();
         let ver = versions.get(&normalize_path(&full_rel)).cloned();
@@ -693,6 +695,28 @@ fn split_front_matter(raw: &str) -> (Option<String>, &str) {
     } else {
         (None, raw)
     }
+}
+
+/// 去掉标题末尾的作者括注（ASCII 括号），如 "溯因 Abduction (Igor Douven)"。
+/// 全角括号保留：它标记 supplement 页面类型（如 "…（supplement）"）。
+fn clean_title(title: &str) -> String {
+    let t = title.trim();
+    if !t.ends_with(')') {
+        return t.to_string();
+    }
+    let Some(open) = t.rfind('(') else {
+        return t.to_string();
+    };
+    let before = t[..open].trim_end();
+    let inner = &t[open + 1..t.len() - 1];
+    let authorish = inner.contains('、') || inner.contains(", ");
+    if before.is_empty() || inner.contains('(') || (!authorish && inner.len() > 120) {
+        return t.to_string();
+    }
+    if inner.contains('。') || inner.contains('？') || inner.contains('！') || inner.contains('；') {
+        return t.to_string();
+    }
+    before.to_string()
 }
 
 fn first_h1(body: &str) -> Option<String> {
