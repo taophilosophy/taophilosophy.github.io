@@ -61,12 +61,12 @@ jobs:
         run: |
           git add docs
           git commit -m "sync SEP-CN"
-          git push
+          git push || (git pull --rebase origin main && git push)
 
   nothing:
     needs: sync
     runs-on: ubuntu-latest
-    if: ${{ needs.sync.outputs.changes_made != 'true' }}
+    if: ${{ always() && needs.sync.result == 'success' && needs.sync.outputs.changes_made != 'true' }}
     steps:
       - run: echo "无事可做（docs 指针未变）"
 
