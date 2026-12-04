@@ -1,0 +1,4 @@
+# 站内链接检查的显式豁免：page_url|raw。每条都必须写明原因。
+# 内容仓 en/c/computing-responsibility.md 脚注里的 HTML 写坏了：`< href=“https://…”>`，
+# 弯引号 + 多余的 `<`，浏览器按纯文本处理。属内容侧错字，待内容仓修正。
+/en/c/computing-responsibility/|“https://plato.stanford.edu/archives/win2016/entries/moral-responsibility/”

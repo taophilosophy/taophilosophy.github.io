@@ -14,7 +14,9 @@
     "build:search": "pagefind --site public",
     "build": "bun run build:content && bun run build:site && bun run build:search",
     "serve": "zola serve",
-    "check": "zola check --skip-external-links"
+    "check": "bun run check:zola && bun run check:links",
+    "check:zola": "zola check --skip-external-links",
+    "check:links": "python3 tools/linkcheck.py public"
   },
   "devDependencies": {
     "pagefind": "1.6.0"

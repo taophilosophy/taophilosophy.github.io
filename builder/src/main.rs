@@ -654,6 +654,13 @@ fn copy_assets(docs: &Path, static_dir: &Path) -> Result<(), String> {
         fs::create_dir_all(static_dir).map_err(|e| e.to_string())?;
         copy_dir(&public, static_dir)?;
     }
+    // 共享图片：仓库根 assets → /assets/...
+    let shared = docs.join("assets");
+    if shared.is_dir() {
+        let dst = static_dir.join("assets");
+        fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
+        copy_dir(&shared, &dst)?;
+    }
     // 词条图片：zh → /assets/...，en → /en/assets/...
     for lang in ["zh", "en"] {
         let src = docs.join(lang).join("assets");
@@ -906,6 +913,34 @@ fn heading_with_id(line: &str, ids: &mut HashMap<String, usize>) -> Option<Strin
     Some(result)
 }
 
+/// 引用式定义 `[id]: target "title"` 的目标改写（图片与内链都可能用它）。
+fn rewrite_reference(line: &str, full_rel: &str, repo: &Path, counts: &mut Counts) -> Option<String> {
+    let trimmed = line.trim_start();
+    if !trimmed.starts_with('[') {
+        return None;
+    }
+    let close = trimmed.find("]:")?;
+    let id = &trimmed[1..close];
+    if id.is_empty() || id.contains(']') {
+        return None;
+    }
+    let after = &trimmed[close + 2..];
+    let lead = after.len() - after.trim_start().len();
+    let rest = after.trim_start();
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let (target, tail) = rest.split_at(end);
+    let new_target = resolve_target(target, full_rel, repo)?;
+    counts.rewritten += 1;
+    let indent = &line[..line.len() - trimmed.len()];
+    let mut out = String::with_capacity(line.len() + 32);
+    out.push_str(indent);
+    out.push_str(&trimmed[..close + 2]);
+    out.push_str(&after[..lead]);
+    out.push_str(&new_target);
+    out.push_str(tail);
+    Some(out)
+}
+
 fn transform(body: &str, full_rel: &str, repo: &Path, ids: &mut HashMap<String, usize>) -> (String, Counts) {
     let mut counts = Counts { md_links: 0, rewritten: 0, unresolved: 0, sup: 0, sub: 0, ids: 0 };
     let mut out = String::with_capacity(body.len() + 128);
@@ -930,10 +965,18 @@ fn transform(body: &str, full_rel: &str, repo: &Path, ids: &mut HashMap<String, 
             continue;
         }
         let mut owned = String::new();
+        let mut refbuf = String::new();
         let line: &str = if let Some(h) = heading_with_id(line, ids) {
             counts.ids += 1;
             owned.push_str(&h);
             &owned
+        } else if let Some(r) = rewrite_reference(line, full_rel, repo, &mut counts) {
+            refbuf.push_str(&r);
+            &refbuf
+        } else if let Some(r) = rewrite_html_attrs(line, full_rel, repo, &mut counts) {
+            refbuf.clear();
+            refbuf.push_str(&r);
+            &refbuf
         } else {
             line
         };
@@ -1026,6 +1069,49 @@ fn transform_segment(seg: &str, full_rel: &str, repo: &Path, counts: &mut Counts
     out
 }
 
+/// 改写正文里的原生 HTML 相对链接（`<img src="../assets/...">` 等）。
+fn rewrite_html_attrs(line: &str, full_rel: &str, repo: &Path, counts: &mut Counts) -> Option<String> {
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0usize;
+    let mut changed = false;
+    loop {
+        let rest = &line[i..];
+        let cand = ["src=\"", "href=\""]
+            .iter()
+            .filter_map(|p| rest.find(p).map(|x| (x, p.len())))
+            .min_by_key(|x| x.0);
+        let Some((pos, plen)) = cand else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..pos + plen]);
+        let start = i + pos + plen;
+        let Some(end) = line[start..].find('"') else {
+            out.push_str(&line[start..]);
+            break;
+        };
+        let value = &line[start..start + end];
+        if value.starts_with('.') {
+            if let Some(new_value) = resolve_target(value, full_rel, repo) {
+                out.push_str(&new_value);
+                counts.rewritten += 1;
+                changed = true;
+            } else {
+                out.push_str(value);
+            }
+        } else {
+            out.push_str(value);
+        }
+        out.push('"');
+        i = start + end + 1;
+    }
+    if changed {
+        Some(out)
+    } else {
+        None
+    }
+}
+
 fn split_target(inside: &str) -> (&str, &str) {
     let inside = inside.trim();
     inside
@@ -1056,7 +1142,11 @@ fn resolve_target(target: &str, full_rel: &str, repo: &Path) -> Option<String> {
     let base = Path::new(full_rel).parent().unwrap_or(Path::new(""));
     let joined = base.join(path_part);
     let normalized = normalize(&joined)?;
-    if !(normalized.starts_with("en/") || normalized.starts_with("zh/")) {
+    if normalized == "README.md" {
+        return Some("/".to_string());
+    }
+    let shared_asset = normalized.starts_with("assets/");
+    if !(normalized.starts_with("en/") || normalized.starts_with("zh/") || shared_asset) {
         return None;
     }
     if normalized == "zh/SUMMARY.md" {
@@ -1073,6 +1163,8 @@ fn resolve_target(target: &str, full_rel: &str, repo: &Path) -> Option<String> {
     }
     let mut url = if is_md {
         url_for(&normalized)?
+    } else if shared_asset {
+        format!("/{normalized}")
     } else {
         // 静态资源：zh/<rest> → /<rest>，en/<rest> → /en/<rest>
         let (lang, rest) = normalized.split_once('/')?;
