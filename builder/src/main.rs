@@ -536,6 +536,7 @@ fn walk_dir(
         let updated = git_times.get(&normalize_path(&full_rel)).cloned();
 
         let mut ids = HashMap::new();
+        let body = strip_leading_h1(body);
         let (body_out, counts) = transform(body, &full_rel, docs, &mut ids);
 
         let sort_by = if lang == "zh" { "weight" } else { "title" };
@@ -757,6 +758,38 @@ fn first_h1(body: &str) -> Option<String> {
     body.lines().find_map(|line| {
         line.strip_prefix("# ").map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
     })
+}
+
+/// 去掉正文首个一级标题。题名由 front matter 与题区统一渲染，正文 H1 只重复
+/// 标题并污染 Pagefind 摘要；首页 H1 走 write_homepage，不经过这里。
+fn strip_leading_h1(body: &str) -> &str {
+    let mut offset = 0;
+    for line in body.split_inclusive('\n') {
+        if line.trim().is_empty() {
+            offset += line.len();
+            continue;
+        }
+        if line.starts_with("# ") {
+            return &body[offset + line.len()..];
+        }
+        break;
+    }
+    body
+}
+
+#[cfg(test)]
+mod strip_h1_tests {
+    use super::strip_leading_h1;
+
+    #[test]
+    fn strips_only_column_zero_leading_h1() {
+        assert_eq!(strip_leading_h1("# Title\n\nBody\n"), "\nBody\n");
+        assert_eq!(strip_leading_h1("\n# Title\nBody\n"), "Body\n");
+        assert_eq!(strip_leading_h1("    # code\nBody\n"), "    # code\nBody\n");
+        assert_eq!(strip_leading_h1("Intro\n# Later\n"), "Intro\n# Later\n");
+        assert_eq!(strip_leading_h1("# Title"), "");
+        assert_eq!(strip_leading_h1(""), "");
+    }
 }
 
 fn stem(path: &Path) -> String {
