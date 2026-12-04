@@ -35,7 +35,7 @@ jobs:
       changes_made: ${{ steps.check.outputs.changes_made }}
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -83,7 +83,7 @@ jobs:
       }}
     steps:
       - name: 检出代码（含 docs 与 themes 子模块）
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
