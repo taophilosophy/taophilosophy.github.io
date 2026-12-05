@@ -16,6 +16,11 @@ bottom_footnotes = true
 lazy_async_image = true
 smart_punctuation = false
 insert_anchor_links = "right"
+# 外链图标与提示块依赖的两项 Zola 官方选项（见规则复核记录 2026-12-05）：
+# external_links_class 让解析器给正文外链加类名，主题用 CSS 画图标；
+# github_alerts 让解析器识别 > [!NOTE] 等 GitHub 式提示块。
+external_links_class = "external-link"
+github_alerts = true
 
 [slugify]
 paths = "safe"
@@ -27,7 +32,6 @@ external_level = "warn"
 
 [translations]
 skip = "跳到正文"
-menu = "打开目录"
 topnav = "顶部导航"
 language = "语言"
 search = "搜索"
@@ -36,17 +40,7 @@ catalog = "目录"
 toc = "本页目录"
 subsections = "子卷"
 entries = "条目"
-site = "站点"
-theme = "主题"
 issues = "问题反馈"
-license = "许可"
-home = "首页"
-footer_note = "Zola 版 SEP 阅读站主题"
-footer_disclaimer = "非官方站点，与斯坦福大学或《斯坦福哲学百科全书》无隶属关系。"
-search_placeholder = "搜索词条、术语或卷册…"
-search_hint = "输入关键词开始搜索。索引由 Pagefind 生成。"
-search_foot = "Pagefind · 中文分词 · 结果按相关度排序"
-close = "关闭"
 updated = "翻译项目最后更新"
 lang_zh = "简体中文"
 lang_en = "English"
@@ -63,6 +57,25 @@ edit_page = "编辑此页"
 prev_page = "上一篇"
 next_page = "下一篇"
 pager = "翻页导航"
+nav_screen = "打开菜单"
+sidebar_menu = "目录"
+return_to_top = "回到顶部"
+collapse_section = "折叠分组"
+expand_section = "展开分组"
+og_locale = "zh_CN"
+alert_note = "注意"
+alert_tip = "提示"
+alert_important = "重要"
+alert_warning = "警告"
+alert_caution = "谨慎"
+search_details = "显示详细列表"
+search_reset = "清空搜索"
+search_back = "关闭搜索"
+search_no_results = "没有找到相关内容："
+search_error = "搜索索引尚未生成或加载失败。"
+search_navigate = "切换"
+search_select = "打开"
+search_close = "关闭"
 
 [languages.zh]
 title = "斯坦福哲学百科全书简体中文版"
@@ -74,7 +87,6 @@ description = "English source text mirrored for the SEP-CN translation project."
 
 [languages.en.translations]
 skip = "Skip to content"
-menu = "Open catalog"
 topnav = "Top navigation"
 language = "Language"
 search = "Search"
@@ -83,17 +95,7 @@ catalog = "Catalog"
 toc = "On this page"
 subsections = "Volumes"
 entries = "Entries"
-site = "Site"
-theme = "Theme"
 issues = "Issues"
-license = "License"
-home = "Home"
-footer_note = "A Zola theme for the SEP-CN reading site"
-footer_disclaimer = "Unofficial site; not affiliated with Stanford University or the Stanford Encyclopedia of Philosophy."
-search_placeholder = "Search entries, terms or volumes…"
-search_hint = "Type to search. Index built by Pagefind."
-search_foot = "Pagefind · ranked by relevance"
-close = "Close"
 updated = "Source last updated"
 lang_zh = "简体中文"
 lang_en = "English"
@@ -110,6 +112,25 @@ edit_page = "Edit this page"
 prev_page = "Previous"
 next_page = "Next"
 pager = "Pager"
+nav_screen = "Open menu"
+sidebar_menu = "Menu"
+return_to_top = "Return to top"
+collapse_section = "Collapse section"
+expand_section = "Expand section"
+og_locale = "en_US"
+alert_note = "Note"
+alert_tip = "Tip"
+alert_important = "Important"
+alert_warning = "Warning"
+alert_caution = "Caution"
+search_details = "Display detailed list"
+search_reset = "Reset search"
+search_back = "Close search"
+search_no_results = "No results for"
+search_error = "The search index is not available yet."
+search_navigate = "to navigate"
+search_select = "to select"
+search_close = "to close"
 
 [extra]
 brand = "斯坦福哲学百科全书"
@@ -119,6 +140,8 @@ tagline = "斯坦福哲学百科全书简体中文翻译项目"
 description = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目：按卷册阅读，含原文镜像、术语表与版本钉。"
 github = "https://github.com/taophilosophy/SEP-CN"
 license = "CC BY-NC-SA 4.0"
+# 分享卡片用图（1200×630 PNG，放在 static/）
+og_image = "og-cover.png"
 
 [[extra.nav]]
 key = "nav_home"
@@ -135,4 +158,5 @@ url = "/shu-yu-biao/"
 langs = ["zh"]
 
 [extra.sep]
-show_toc = true
+# 页内大纲默认取 2–3 级（对齐旧站 outline.level [2, 3]）
+outline = [2, 3]

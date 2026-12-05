@@ -227,3 +227,7 @@ public/
 builder/target/
 
 static/
+
+# 本地开发配置与主题目录联接（验收用，不入库）
+zola.dev.toml
+themes/zola-sep-dev/
