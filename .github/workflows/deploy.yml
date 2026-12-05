@@ -114,6 +114,11 @@ jobs:
       - name: 站内链接与锚点检查
         run: bun run check
 
+      - name: 渲染残留扫描（G29；073-C1）
+        # 部署前硬门：裸 ** / 字面 [^ / ]( 链接残留 / 数学哨兵 @@M 命中即红
+        working-directory: docs
+        run: cargo run --locked -p sep-core -- check render-artifacts --dir "$GITHUB_WORKSPACE/public"
+
       - name: 产物检查
         run: |
           test -f public/index.html
