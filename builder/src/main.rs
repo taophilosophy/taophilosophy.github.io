@@ -14,7 +14,7 @@
 //! 源文件不改；content/ 与 static/ 都是构建产物。
 
 use serde::Deserialize;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -22,7 +22,6 @@ use std::process::Command;
 
 #[derive(Deserialize)]
 struct Entry {
-    slug: String,
     #[serde(default)]
     zh_doc: Option<String>,
     #[serde(default)]
@@ -537,7 +536,11 @@ fn walk_dir(
 
         let mut ids = HashMap::new();
         let body = strip_leading_h1(body);
-        let (body_out, counts) = transform(body, &full_rel, docs, &mut ids);
+        let authors = ver.as_ref().map(|v| v.authors.as_slice()).unwrap_or(&[]);
+        let body = strip_leading_meta(body, authors, lang);
+        let body = clean_annotated_headings(body, lang);
+        let body = transform_references(&body, lang);
+        let (body_out, counts) = transform(&body, &full_rel, docs, &mut ids);
 
         let sort_by = if lang == "zh" { "weight" } else { "title" };
         let mut s = String::with_capacity(body_out.len() + 420);
@@ -777,6 +780,220 @@ fn strip_leading_h1(body: &str) -> &str {
     body
 }
 
+/// 去掉正文开头重复的版本行与作者行：题区已按 baseline 统一渲染，正文再留一份
+/// 会让英文页出现两条“首发/修订”，并带粗体或斜体。只处理开头连续行，最多 3 行；
+/// 匹配不到就原样返回。英文补充材料页的转换说明块也一并去掉。
+fn strip_leading_meta<'a>(body: &'a str, authors: &[String], lang: &str) -> &'a str {
+    let author_line = if authors.is_empty() { None } else { Some(format!("*{}*", authors.join(", "))) };
+    let mut offset = 0;
+    let mut removed = 0;
+    for line in body.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            offset += line.len();
+            continue;
+        }
+        if removed >= 3 {
+            break;
+        }
+        let is_pubinfo = (trimmed.starts_with("**First published ") && trimmed.ends_with("**"))
+            || (trimmed.starts_with("> *")
+                && (trimmed.contains("首次发表于") || trimmed.contains("首次發表"))
+                && trimmed.ends_with('*'));
+        let is_author = author_line.as_deref().is_some_and(|a| trimmed == a);
+        let is_supp_note =
+            lang == "en" && trimmed.starts_with("> （《") && trimmed.contains("词条补充材料");
+        if is_pubinfo || is_author || is_supp_note {
+            removed += 1;
+            offset += line.len();
+            continue;
+        }
+        break;
+    }
+    &body[offset..]
+}
+
+/// 去掉转换器给节标题加的中文对位注：英文 `Notes（原文脚注）` → `Notes`；
+/// `References（引用注释）` 由 transform_references 处理。
+fn clean_annotated_headings(body: &str, lang: &str) -> String {
+    let pairs: &[(&str, &str)] = if lang == "en" {
+        &[
+            ("Notes（原文脚注，引自主文）", "Notes"),
+            ("Notes（原文脚注）", "Notes"),
+        ]
+    } else {
+        &[
+            ("注释（原文脚注，引自主文）", "注释"),
+            ("注释（原文脚注）", "注释"),
+        ]
+    };
+    let mut out = String::with_capacity(body.len());
+    let mut in_fence = false;
+    for line in body.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            out.push_str(line);
+            continue;
+        }
+        if !in_fence && trimmed.starts_with('#') {
+            let mut cleaned = line.to_string();
+            for (from, to) in pairs {
+                cleaned = cleaned.replace(from, to);
+            }
+            out.push_str(&cleaned);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// 识别文献节标题：英文 `## References（引用注释）` → `## References`，
+/// 中文 `## 参考文献（引用注释）` → `## 参考文献`；已裸标题也返回。
+fn reference_heading(line: &str, lang: &str) -> Option<(String, String)> {    let trimmed = line.trim();
+    let space = trimmed.find(' ')?;
+    let hashes = &trimmed[..space];
+    if hashes.len() < 2 || !hashes.chars().all(|c| c == '#') {
+        return None;
+    }
+    let text = trimmed[space..].trim();
+    if lang == "en" {
+        let bare = text
+            .strip_suffix("（引用注释）")
+            .or_else(|| text.strip_suffix("(引用注释)"))
+            .unwrap_or(text);
+        if bare.trim() == "References" {
+            return Some((hashes.to_string(), "References".to_string()));
+        }
+    } else {
+        let bare = text.strip_suffix("（引用注释）").unwrap_or(text);
+        if bare.trim() == "参考文献" {
+            return Some((hashes.to_string(), "参考文献".to_string()));
+        }
+    }
+    None
+}
+
+/// 解析文末文献定义 `[^key]: 条目`；真正的脚注（`note-*`）不在此列。
+fn bibliography_def(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim_start();
+    let rest = trimmed.strip_prefix("[^")?;
+    let end = rest.find("]:")?;
+    let key = rest[..end].trim();
+    if key.is_empty() || key.to_ascii_lowercase().starts_with("note-") {
+        return None;
+    }
+    let text = rest[end + 2..].trim();
+    // 个别条目转换时带了多余的 ">"，直接放进列表会被当成引用块
+    let text = text.strip_prefix('>').unwrap_or(text).trim_start();
+    Some((key.to_string(), text.to_string()))
+}
+
+/// 删掉正文里的文献标记 `[^key]`；`[^note-*]` 与代码块保持原样。
+fn strip_bib_markers(line: &str, keys: &HashSet<String>) -> String {
+    if !line.contains("[^") {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while let Some(pos) = line[i..].find("[^") {
+        let abs = i + pos;
+        out.push_str(&line[i..abs]);
+        let rest = &line[abs + 2..];
+        if let Some(end) = rest.find(']') {
+            let key = &rest[..end];
+            if keys.contains(key) {
+                i = abs + 2 + end + 1;
+                continue;
+            }
+        }
+        out.push_str("[^");
+        i = abs + 2;
+    }
+    out.push_str(&line[i..]);
+    out
+}
+
+/// 把 yuanwen 工作稿的“引用注释”形态转成阅读形态：
+/// 标题回到 References／参考文献，去掉转换说明，文献条目从文末脚注定义移到标题下，
+/// 文内 `[^key]` 标记随之移除（作者-年份仍在正文）。真正的脚注保持脚注。
+fn transform_references(body: &str, lang: &str) -> String {
+    let mut has_heading = false;
+    let mut in_fence = false;
+    for line in body.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if !in_fence && reference_heading(line, lang).is_some() {
+            has_heading = true;
+            break;
+        }
+    }
+    if !has_heading {
+        return body.to_string();
+    }
+
+    let mut biblio: Vec<(String, String)> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
+    let mut in_fence = false;
+    for line in body.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            kept.push(line.to_string());
+            continue;
+        }
+        if !in_fence {
+            if let Some((key, text)) = bibliography_def(line) {
+                biblio.push((key, text));
+                continue;
+            }
+        }
+        kept.push(line.to_string());
+    }
+    let keys: HashSet<String> = biblio.iter().map(|(k, _)| k.clone()).collect();
+
+    let mut out = String::with_capacity(body.len() + biblio.len() * 16);
+    let mut in_fence = false;
+    for line in kept {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            out.push_str(&line);
+            continue;
+        }
+        if !in_fence {
+            if trimmed.starts_with('>') && trimmed.contains("原文参考文献已转为脚注引用") {
+                continue;
+            }
+            if let Some((hashes, title)) = reference_heading(&line, lang) {
+                out.push_str(&format!("{hashes} {title}\n\n"));
+                if !biblio.is_empty() {
+                    out.push_str("<div class=\"sep-bibliography-marker\"></div>\n\n");
+                    for (_, text) in &biblio {
+                        if !text.is_empty() {
+                            out.push_str("- ");
+                            out.push_str(text);
+                            out.push('\n');
+                        }
+                    }
+                    out.push('\n');
+                }
+                continue;
+            }
+        }
+        if !in_fence && !keys.is_empty() {
+            out.push_str(&strip_bib_markers(&line, &keys));
+        } else {
+            out.push_str(&line);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod strip_h1_tests {
     use super::strip_leading_h1;
@@ -789,6 +1006,52 @@ mod strip_h1_tests {
         assert_eq!(strip_leading_h1("Intro\n# Later\n"), "Intro\n# Later\n");
         assert_eq!(strip_leading_h1("# Title"), "");
         assert_eq!(strip_leading_h1(""), "");
+    }
+}
+
+#[cfg(test)]
+mod entry_meta_tests {
+    use super::{clean_annotated_headings, strip_leading_meta, transform_references};
+
+    #[test]
+    fn cleans_converter_annotations_on_english_headings() {
+        let body = "## Notes（原文脚注）\n\n## Notes（原文脚注，引自主文）\n\n## 正名 (*zhengming* 正名)\n";
+        let out = clean_annotated_headings(body, "en");
+        assert!(out.contains("## Notes\n"));
+        assert!(!out.contains("原文脚注"));
+        assert!(out.contains("## 正名 (*zhengming* 正名)"));
+    }
+
+    #[test]
+    fn strips_en_pubinfo_and_author() {
+        let authors = vec!["Douven, Igor".to_string()];
+        let body = "**First published Wed Mar 9, 2011; substantive revision Wed Jun 18, 2025**\n\n*Douven, Igor*\n\nBody\n";
+        assert_eq!(strip_leading_meta(body, &authors, "en"), "Body\n");
+    }
+
+    #[test]
+    fn strips_zh_pubinfo_blockquote() {
+        let body = "> *首次发表于 2023 年 1 月 11 日。*\n\n正文\n";
+        assert_eq!(strip_leading_meta(body, &[], "zh"), "正文\n");
+    }
+
+    #[test]
+    fn moves_bibliography_under_references() {
+        let body = "Intro (Kosso 1992)[^kosso-1992] and note.[^note-1]\n\n## References（引用注释）\n\n> 原文参考文献已转为脚注引用：文内“作者-年份”引用组后附 [^key] 标记，完整条目见本文末脚注定义。\n\n## Academic Tools\n\n...\n\n[^kosso-1992]: Kosso, P., 1992. *Reading the Book of Nature*.\n\n[^note-1]: A real note.\n";
+        let out = transform_references(body, "en");
+        assert!(out.contains("## References\n"));
+        assert!(out.contains("<div class=\"sep-bibliography-marker\"></div>"));
+        assert!(out.contains("- Kosso, P., 1992. *Reading the Book of Nature*."));
+        assert!(out.contains("Intro (Kosso 1992) and note.[^note-1]"));
+        assert!(!out.contains("[^kosso-1992]"));
+        assert!(out.contains("[^note-1]: A real note."));
+        assert!(!out.contains("原文参考文献已转为脚注引用"));
+    }
+
+    #[test]
+    fn leaves_body_without_references_heading_untouched() {
+        let body = "Intro[^a]\n\n[^a]: A.\n";
+        assert_eq!(transform_references(body, "en"), body);
     }
 }
 
