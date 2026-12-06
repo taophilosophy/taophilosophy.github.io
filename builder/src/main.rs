@@ -390,15 +390,17 @@ fn write_homepage(docs: &Path, out: &Path, lang: &str, git_times: &HashMap<Strin
     let raw = fs::read_to_string(&src).map_err(|e| e.to_string())?;
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     let (_, body) = split_front_matter(raw);
-    let mut ids = HashMap::new();
-    let (body, _counts) = transform(body, &full_rel, docs, &mut ids);
-    let title = first_h1(&body).unwrap_or_else(|| {
+    // 标题必须在 transform 之前取：transform 会给标题加显式 {#锚点}，
+    // 之后再取会把锚点带进 <title> 与 OG 标题。
+    let title = first_h1(body).unwrap_or_else(|| {
         if lang == "zh" {
             "斯坦福哲学百科全书简体中文版".to_string()
         } else {
             "Stanford Encyclopedia of Philosophy".to_string()
         }
     });
+    let mut ids = HashMap::new();
+    let (body, _counts) = transform(body, &full_rel, docs, &mut ids);
     let mut s = String::new();
     s.push_str("+++\n");
     s.push_str(&format!("title = {}\n", toml_string(&title)));
@@ -1101,7 +1103,7 @@ fn slug_component(s: &str) -> String {
     out
 }
 
-/// 标题锚点：接近 VitePress 的 slugify——保留中日韩字符，空格转连字符。
+/// 标题锚点：接近旧站的 slugify——保留中日韩字符，空格转连字符。
 fn heading_slug(s: &str) -> String {
     let mut out = String::new();
     let mut pending_dash = false;

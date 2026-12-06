@@ -1,6 +1,6 @@
 # File: .gitignore
-# Created by https://www.toptal.com/developers/gitignore/api/windows,linux,node,yarn,vue,vuejs
-# Edit at https://www.toptal.com/developers/gitignore?templates=windows,linux,node,yarn,vue,vuejs
+# Created by https://www.toptal.com/developers/gitignore/api/windows,linux,node,yarn
+# Edit at https://www.toptal.com/developers/gitignore?templates=windows,linux,node,yarn
 
 ### Linux ###
 *~
@@ -117,10 +117,7 @@ dist
 # https://nextjs.org/blog/next-9-1#public-directory-support
 # public
 
-# vuepress build output
-.vuepress/dist
-
-# vuepress v2.x temp and cache directory
+# 构建临时目录
 .temp
 
 # Docusaurus cache and generated files
@@ -157,10 +154,7 @@ dist
 # SvelteKit build / generate output
 .svelte-kit
 
-### Vue ###
-# gitignore template for Vue.js projects
-#
-# Recommended template: Node.gitignore
+### 杂项 ###
 
 # TODO: where does this rule come from?
 docs/_book
@@ -168,8 +162,7 @@ docs/_book
 # TODO: where does this rule come from?
 test/
 
-### Vuejs ###
-# Recommended template: Node.gitignore
+### 构建产物 ###
 
 dist/
 npm-debug.log
@@ -218,7 +211,7 @@ $RECYCLE.BIN/
 # and uncomment the following lines
 # .pnp.*
 
-# End of https://www.toptal.com/developers/gitignore/api/windows,linux,node,yarn,vue,vuejs
+# End of https://www.toptal.com/developers/gitignore/api/windows,linux,node,yarn
 
 
 # Zola 生成物

@@ -7,15 +7,20 @@
 本仓是 GitHub Pages 构建壳：
 
 - `docs/`：SEP-CN 内容子模块（`zh/`、`en/`、`baseline/`、`public/`）。
-- `themes/zola-sep`：主题子模块（钉提交）。模板、CSS/JS、MathJax、中文字体、littlefoot 都在主题仓。
-- `builder/`：Rust 内容构建器，把 GitBook 布局的 `docs/` 暂存为 Zola `content/`（原生多语言、显式 URL、锚点、作者、日期、版本钉）。
-- `zola.toml`：站点配置（`default_language = "zh"` + `[languages.en]`）；`content/`、`static/`、`public/` 均为构建产物（gitignore）。
+- `themes/zola-sep`：主题子模块（钉提交）。模板、CSS/JS、MathJax、中文字体、littlefoot 与 `i18n/` 都在主题仓。
+- `builder/`：Rust 内容构建器，把 GitBook 布局的 `docs/` 暂存为 Zola `content/`（原生多语言、显式 URL、锚点、作者、日期、版本钉）。构建器不读站点身份。
+- `zola.toml`：Zola 引擎配置（`base_url`、`default_language` + `[languages]`、Markdown、slugify、link_checker）；不含品牌与导航。
+- `sep-site.toml`：SEP 站点身份（品牌、副标题、导航、仓库、编辑入口、分享图）；主题在渲染时用 Zola `load_data` 读取，按语言取值。
+- 三层分工：**主题**（模板/样式/文案/i18n 默认值）／**Zola 配置**（引擎与语言）／**SEP 站点身份**（`sep-site.toml`），互不复制。
+- `content/`、`static/`、`public/` 均为构建产物（gitignore）。
 
 ```text
 docs/（子模块） ──► builder（Rust） ──► content/ + static/
                                       │
                                       ▼
                                   zola build ──► public/ ──► Pagefind ──► Pages
+                                      ▲
+                     sep-site.toml ───┘（主题 load_data；builder 不读）
 ```
 
 ## 本地构建

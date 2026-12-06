@@ -1,0 +1,53 @@
+# SEP-CN 站点身份（sep-site.toml）
+#
+# 三层分工：
+#   1. zola.toml      —— Zola 引擎配置：base_url、语言、Markdown、slugify、翻译表；
+#   2. zola-sep 主题  —— 模板、样式、脚本与主题默认值（theme.toml 的 [extra.sep]）；
+#   3. 本文件         —— SEP-CN 站点身份：品牌、导航、仓库、编辑入口、分享图。
+#
+# 构建器不读本文件；主题在渲染每页时用 Zola 官方 load_data 读取它
+# （path="sep-site.toml"，按文件修改时间缓存），主题只消费数据，不读 zh/、en/。
+# 字符串字段可写单值（各语言共用），也可写 { zh = "...", en = "..." }。
+# TOML 注意：普通键必须写在任何表头之前，否则会归入上一个表。
+
+github = "https://github.com/taophilosophy/SEP-CN"
+license = "CC BY-NC-SA 4.0"
+logo = "logo.svg"
+og_image = "og-cover.png"
+edit_base = "https://github.com/taophilosophy/SEP-CN/edit/main/"
+
+[brand]
+zh = "斯坦福哲学百科全书"
+en = "Stanford Encyclopedia of Philosophy"
+
+[tagline]
+zh = "斯坦福哲学百科全书简体中文翻译项目"
+en = "English source text mirrored for the SEP-CN translation project"
+
+[description]
+zh = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目：按卷册阅读，含原文镜像、术语表与版本钉。"
+en = "English source text of the Stanford Encyclopedia of Philosophy, mirrored for the SEP-CN translation project."
+
+# 顶部导航。<48rem 进入导航屏；langs 限定条目出现的语言。
+[[nav]]
+key = "nav_home"
+path = "@/_index.md"
+labels = { zh = "首页", en = "Home" }
+
+[[nav]]
+key = "nav_catalog"
+url = "/mu-lu-s/"
+langs = ["zh"]
+labels = { zh = "分类目录" }
+
+[[nav]]
+key = "nav_summary"
+url = "/summary/"
+langs = ["zh"]
+labels = { zh = "原版中文目录" }
+
+[[nav]]
+key = "nav_glossary"
+url = "/shu-yu-biao/"
+langs = ["zh"]
+labels = { zh = "术语表" }
