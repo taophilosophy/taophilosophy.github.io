@@ -34,7 +34,7 @@ internal_level = "error"
 external_level = "warn"
 
 [languages.zh]
-title = "斯坦福哲学百科全书简体中文版"
+title = "斯坦福哲学百科全书"
 description = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目阅读站。"
 
 [languages.en]
