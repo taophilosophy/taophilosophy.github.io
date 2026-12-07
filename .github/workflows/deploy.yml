@@ -1,22 +1,26 @@
 name: 站点部署（Zola + Rust 构建器 + Pagefind）
 
-# 内容更新通道：
-#   * schedule（:07/:37）—— 拉 docs 子模块到 SEP-CN 最新；指针有变才构建
-#   * workflow_dispatch（sync_docs=true，默认）—— 手动拉取并部署
+# 更新通道：
+#   * push（main）—— 壳仓代码（builder／主题指针／站点配置／工作流）改动即构建
+#   * schedule（:07/:37；GitHub 对公开仓有节流）—— 拉 docs 与 themes 到上游最新，
+#     任一指针有变才构建
+#   * workflow_dispatch（sync_docs=true，默认）—— 手动拉取 docs＋themes 并部署
 #   * workflow_dispatch（sync_docs=false）—— 不拉取，按当前指针重放
 #
 # 构建链只有一条：Bun 编排 → Rust 构建器暂存 → Zola 渲染 → Pagefind 索引。
-# 主题 themes/zola-sep 钉在子模块提交上，sync 只动 docs，不动主题。
+# docs 与 themes 两个子模块每次一同更新；同步提交带 [skip ci]，避免自触发。
 
 on:
   workflow_dispatch:
     inputs:
       sync_docs:
-        description: 'true＝拉取 docs 到上游最新；false＝按当前指针重放'
+        description: 'true＝拉取 docs 与 themes 到上游最新；false＝按当前指针重放'
         type: boolean
         default: true
   schedule:
     - cron: "7,37 * * * *"
+  push:
+    branches: [main]
 
 permissions:
   contents: write
@@ -29,7 +33,7 @@ concurrency:
 
 jobs:
   sync:
-    if: ${{ inputs.sync_docs || github.event_name == 'schedule' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.sync_docs }}
     runs-on: ubuntu-latest
     outputs:
       changes_made: ${{ steps.check.outputs.changes_made }}
@@ -39,8 +43,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: 更新 docs 子模块（主题保持钉住）
-        run: git submodule update --init --remote docs
+      - name: 更新 docs 与 themes 子模块
+        run: git submodule update --init --remote docs themes/zola-sep
 
       - name: 配置 git
         run: |
@@ -59,16 +63,21 @@ jobs:
       - name: 提交子模块指针
         if: ${{ steps.check.outputs.changes_made == 'true' }}
         run: |
-          git add docs
-          git commit -m "sync SEP-CN"
+          git add docs themes/zola-sep
+          git commit -m "sync docs+themes [skip ci]"
           git push || (git pull --rebase origin main && git push)
 
   nothing:
     needs: sync
     runs-on: ubuntu-latest
-    if: ${{ always() && needs.sync.result == 'success' && needs.sync.outputs.changes_made != 'true' }}
+    if: >-
+      ${{
+        always() && needs.sync.result == 'success'
+        && needs.sync.outputs.changes_made != 'true'
+        && github.event_name == 'schedule'
+      }}
     steps:
-      - run: echo "无事可做（docs 指针未变）"
+      - run: echo "无事可做（docs/themes 指针未变）"
 
   build:
     needs: sync
@@ -78,7 +87,11 @@ jobs:
       ${{
         always() && (
           needs.sync.result == 'skipped'
-          || (needs.sync.result == 'success' && needs.sync.outputs.changes_made == 'true')
+          || (needs.sync.result == 'success' && (
+            needs.sync.outputs.changes_made == 'true'
+            || github.event_name == 'push'
+            || github.event_name == 'workflow_dispatch'
+          ))
         )
       }}
     steps:
