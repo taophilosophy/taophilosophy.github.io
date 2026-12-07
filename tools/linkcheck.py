@@ -107,6 +107,10 @@ def main() -> int:
                 continue
             if raw.lower().startswith(SKIP_SCHEME) or raw.startswith("?"):
                 continue
+            # SEP 站模板图标（Academic Tools 表格里的 symbols/*）不属于词条内容，
+            # 本站不镜像；跳过，避免把模板装饰当死链。
+            if raw.startswith("../../symbols/"):
+                continue
             if "{" in raw or "}" in raw:
                 continue
             checked += 1
