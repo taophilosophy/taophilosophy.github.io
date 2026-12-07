@@ -1038,6 +1038,77 @@ fn transform_references(body: &str, lang: &str) -> String {
 }
 
 #[cfg(test)]
+mod math_mode_tests {
+    use super::{Counts, replace_unicode_macros, transform_segment, wrap_math};
+    use std::path::Path;
+
+    fn counts() -> Counts {
+        Counts { md_links: 0, rewritten: 0, unresolved: 0, sup: 0, sub: 0, ids: 0 }
+    }
+
+    #[test]
+    fn math_zones_keep_tex_sup_sub() {
+        let mut c = counts();
+        let out = transform_segment(
+            r"球体的 ${^{1}\unicode{x2044}_{2}}$ 与 $x^{2}$，化学式 H_{2}O",
+            "",
+            Path::new(""),
+            &mut c,
+        );
+        assert!(out.contains(r"${^{1}\unicode{x2044}_{2}}$"), "{out}");
+        assert!(out.contains(r"$x^{2}$"), "{out}");
+        assert!(out.contains("H<sub>2</sub>O"), "{out}");
+        assert_eq!(c.sub, 1);
+    }
+
+    #[test]
+    fn escaped_dollar_is_not_math() {
+        let mut c = counts();
+        let out = transform_segment(r"价格 \$5 与 a^{2}", "", Path::new(""), &mut c);
+        assert!(out.contains(r"\$5"), "{out}");
+        assert!(out.contains("a<sup>2</sup>"), "{out}");
+        assert_eq!(c.sup, 1);
+    }
+
+    #[test]
+    fn display_math_keeps_tex() {
+        let mut c = counts();
+        let out = transform_segment(
+            r"$$ \mathbf{R}_{n+1:L} = \sum_{k} x^{2} $$",
+            "",
+            Path::new(""),
+            &mut c,
+        );
+        assert_eq!(out, r"$$ \mathbf{R}_{n+1:L} = \sum_{k} x^{2} $$");
+        assert_eq!(c.sup + c.sub, 0);
+    }
+
+    #[test]
+    fn wrap_math_handles_inline_display_and_escapes() {
+        let out = wrap_math("球体 $x^{2}$ 与 $$\\frac{1}{2}$$ 及 $x_{1}$ 与 $a < b$");
+        // 不含 Markdown 敏感字符的公式原样保留。
+        assert!(out.contains("$x^{2}$"), "{out}");
+        assert!(out.contains("$$\\frac{1}{2}$$"), "{out}");
+        // 含 `_`／`<` 的公式实体化后包裹，Markdown 不再拆强调。
+        assert!(out.contains("<span class=\"sep-math\">$x&#95;{1}$</span>"), "{out}");
+        assert!(out.contains("<span class=\"sep-math\">$a &lt; b$</span>"), "{out}");
+    }
+
+    #[test]
+    fn wrap_math_skips_code() {
+        let out = wrap_math("`$x$`\n\n```\n$y$\n```\n");
+        assert!(!out.contains("<span"), "{out}");
+    }
+
+    #[test]
+    fn replaces_unicode_macros() {
+        let out = replace_unicode_macros(r"$\unicode{x2044}$ 与 \unicode{xZZZZ}");
+        assert!(out.contains("$\u{2044}$"), "{out}");
+        assert!(out.contains(r"\unicode{xZZZZ}"), "{out}");
+    }
+}
+
+#[cfg(test)]
 mod strip_h1_tests {
     use super::strip_leading_h1;
 
@@ -1292,6 +1363,167 @@ fn rewrite_reference(line: &str, full_rel: &str, repo: &Path, counts: &mut Count
     Some(out)
 }
 
+/// SEP 原文用 `\unicode{xNNNN}` 表示特殊码位（如 U+2044 分数斜线）。
+/// MathJax 单文件包不带 unicode 扩展，直接换成对应字符即可由 TeX 正常排版。
+fn replace_unicode_macros(s: &str) -> String {
+    const PREFIX: &str = "\\unicode{x";
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while let Some(p) = s[i..].find(PREFIX) {
+        let abs = i + p;
+        out.push_str(&s[i..abs]);
+        let rest = &s[abs + PREFIX.len()..];
+        if let Some(end) = rest.find('}') {
+            if let Ok(cp) = u32::from_str_radix(&rest[..end], 16) {
+                if let Some(ch) = char::from_u32(cp) {
+                    out.push(ch);
+                    i = abs + PREFIX.len() + end + 1;
+                    continue;
+                }
+            }
+        }
+        out.push_str(PREFIX);
+        i = abs + PREFIX.len();
+    }
+    out.push_str(&s[i..]);
+    out
+}
+
+/// 把数学区包进 raw HTML 容器：pulldown-cmark 会把公式里的 `_`、`*`、`[`
+/// 当强调或链接，破坏 MathJax 的输入。公式内的 Markdown 敏感字符转成数字
+/// 实体（浏览器解码后 MathJax 读到原字符），只包裹含敏感字符的公式；
+/// fenced code 与行内代码不碰。
+fn wrap_math(body: &str) -> String {
+    if !body.contains('$') && !body.contains("\\(") && !body.contains("\\[") {
+        return body.to_string();
+    }
+
+    fn needs_wrap(s: &str) -> bool {
+        s.chars().any(|c| matches!(c, '_' | '*' | '[' | ']' | '`' | '~' | '|' | '<' | '>'))
+    }
+
+    fn escape_math(s: &str) -> String {
+        let mut out = String::with_capacity(s.len() + 16);
+        for ch in s.chars() {
+            match ch {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '_' => out.push_str("&#95;"),
+                '*' => out.push_str("&#42;"),
+                '[' => out.push_str("&#91;"),
+                ']' => out.push_str("&#93;"),
+                '`' => out.push_str("&#96;"),
+                '~' => out.push_str("&#126;"),
+                '|' => out.push_str("&#124;"),
+                c => out.push(c),
+            }
+        }
+        out
+    }
+
+    // （开标记长度、闭标记、是否 display）。
+    fn math_open(rest: &str) -> Option<(usize, &'static str, bool)> {
+        if rest.starts_with("$$") {
+            return Some((2, "$$", true));
+        }
+        if rest.starts_with("\\(") {
+            return Some((2, "\\)", false));
+        }
+        if rest.starts_with("\\[") {
+            return Some((2, "\\]", true));
+        }
+        if rest.starts_with('$') {
+            let next = rest[1..].chars().next();
+            if matches!(next, Some(c) if !c.is_whitespace()) {
+                return Some((1, "$", false));
+            }
+        }
+        None
+    }
+
+    fn find_close(hay: &str, close: &str, multiline: bool) -> Option<usize> {
+        let mut from = 0;
+        while let Some(p) = hay[from..].find(close) {
+            let abs = from + p;
+            if abs > 0 && hay.as_bytes()[abs - 1] == b'\\' {
+                from = abs + 1;
+                continue;
+            }
+            if !multiline && hay[..abs].contains('\n') {
+                return None;
+            }
+            return Some(abs);
+        }
+        None
+    }
+
+    let mut out = String::with_capacity(body.len() + 512);
+    let mut i = 0;
+    let mut in_fence = false;
+    let mut fence = String::new();
+    let mut at_line_start = true;
+    while i < body.len() {
+        let rest = &body[i..];
+        let trimmed = rest.trim_start_matches([' ', '\t']);
+        if at_line_start && (trimmed.starts_with("```") || trimmed.starts_with("~~~")) {
+            let marker = &trimmed[..3];
+            if !in_fence {
+                in_fence = true;
+                fence = marker.to_string();
+            } else if marker == fence {
+                in_fence = false;
+            }
+        }
+        if in_fence {
+            let line_end = rest.find('\n').map_or(rest.len(), |p| p + 1);
+            out.push_str(&rest[..line_end]);
+            i += line_end;
+            at_line_start = true;
+            continue;
+        }
+        if rest.starts_with('`') {
+            if let Some(p) = rest[1..].find('`') {
+                let end = p + 2;
+                out.push_str(&rest[..end]);
+                i += end;
+                at_line_start = false;
+                continue;
+            }
+        }
+        if let Some((open_len, close, display)) = math_open(rest) {
+            if let Some(pos) = find_close(&rest[open_len..], close, display) {
+                let inner = &rest[open_len..open_len + pos];
+                let end = open_len + pos + close.len();
+                if needs_wrap(inner) {
+                    let cls = if display {
+                        "sep-math sep-math-display"
+                    } else {
+                        "sep-math"
+                    };
+                    out.push_str("<span class=\"");
+                    out.push_str(cls);
+                    out.push_str("\">");
+                    out.push_str(&rest[..open_len]);
+                    out.push_str(&escape_math(inner));
+                    out.push_str(close);
+                    out.push_str("</span>");
+                } else {
+                    out.push_str(&rest[..end]);
+                }
+                i += end;
+                at_line_start = false;
+                continue;
+            }
+        }
+        let ch = rest.chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+        at_line_start = ch == '\n';
+    }
+    out
+}
+
 fn transform(body: &str, full_rel: &str, repo: &Path, ids: &mut HashMap<String, usize>) -> (String, Counts) {
     let mut counts = Counts { md_links: 0, rewritten: 0, unresolved: 0, sup: 0, sub: 0, ids: 0 };
     let mut out = String::with_capacity(body.len() + 128);
@@ -1342,24 +1574,92 @@ fn transform(body: &str, full_rel: &str, repo: &Path, ids: &mut HashMap<String, 
             }
         }
     }
-    (out, counts)
+    (wrap_math(&replace_unicode_macros(&out)), counts)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum MathMode {
+    None,
+    Dollar,
+    Double,
+    Paren,
+    Bracket,
 }
 
 fn transform_segment(seg: &str, full_rel: &str, repo: &Path, counts: &mut Counts) -> String {
     let mut out = String::with_capacity(seg.len() + 32);
     let mut i = 0;
+    let mut math = MathMode::None;
     while i < seg.len() {
-        let rest = &seg[i..];
-        let next_sup = rest.find("^{").map(|p| (p, 0u8));
-        let next_sub = rest.find("_{").map(|p| (p, 1u8));
-        let next_link = rest.find("](").map(|p| (p, 2u8));
-        let next = [next_sup, next_sub, next_link].into_iter().flatten().min_by_key(|(p, k)| (*p, *k));
-        let Some((offset, kind)) = next else {
-            out.push_str(rest);
+        // 数学区内原样透传：`$…$`、`$$…$$`、`\(…\)`、`\[…\]` 里的 `^{}`／`_{}`
+        // 是 TeX 上下标，不能转成 HTML（否则 MathJax 拿到的是坏公式）。
+        if math != MathMode::None {
+            let closing = match math {
+                MathMode::Dollar => "$",
+                MathMode::Double => "$$",
+                MathMode::Paren => "\\)",
+                MathMode::Bracket => "\\]",
+                MathMode::None => unreachable!(),
+            };
+            let Some(pos) = seg[i..].find(closing) else {
+                out.push_str(&seg[i..]);
+                return out;
+            };
+            // `\$` 是转义美元，不算行内公式结束。
+            if math == MathMode::Dollar && pos > 0 && seg.as_bytes()[i + pos - 1] == b'\\' {
+                let end = i + pos + 1;
+                out.push_str(&seg[i..end]);
+                i = end;
+                continue;
+            }
+            let end = i + pos + closing.len();
+            out.push_str(&seg[i..end]);
+            i = end;
+            math = MathMode::None;
+            continue;
+        }
+
+        let mut best: Option<(usize, u8)> = None;
+        for (needle, kind) in [
+            ("^{", 0u8),
+            ("_{", 1u8),
+            ("](", 2u8),
+            ("$$", 3u8),
+            ("\\(", 5u8),
+            ("\\[", 6u8),
+            ("$", 4u8),
+        ] {
+            if let Some(p) = seg[i..].find(needle) {
+                let cand = (i + p, kind);
+                if best.is_none_or(|(bp, bk)| cand.0 < bp || (cand.0 == bp && cand.1 < bk)) {
+                    best = Some(cand);
+                }
+            }
+        }
+        let Some((abs, kind)) = best else {
+            out.push_str(&seg[i..]);
             break;
         };
-        let abs = i + offset;
         out.push_str(&seg[i..abs]);
+
+        if kind == 3 || kind == 4 || kind == 5 || kind == 6 {
+            // 转义的 `\$`／`\(`／`\[` 不是公式起点。
+            if abs > 0 && seg.as_bytes()[abs - 1] == b'\\' {
+                out.push_str(&seg[abs..abs + 1]);
+                i = abs + 1;
+                continue;
+            }
+            let (text, len, mode) = match kind {
+                3 => ("$$", 2, MathMode::Double),
+                4 => ("$", 1, MathMode::Dollar),
+                5 => ("\\(", 2, MathMode::Paren),
+                _ => ("\\[", 2, MathMode::Bracket),
+            };
+            out.push_str(text);
+            i = abs + len;
+            math = mode;
+            continue;
+        }
 
         if kind == 0 || kind == 1 {
             let escaped = abs > 0 && seg.as_bytes()[abs - 1] == b'\\';
