@@ -1017,7 +1017,7 @@ fn transform_references(body: &str, lang: &str) -> String {
                                     .replace('"', "&quot;")
                                     .replace('<', "&lt;");
                                 out.push_str(&format!(
-                                    " <a class=\"sep-bib-backref\" data-key=\"{attr}\" href=\"#\" aria-label=\"返回正文引用\">↩</a>"
+                                    " <a class=\"sep-bib-backref\" data-key=\"{attr}\" href=\"#\" aria-label=\"Back to reference\">↩</a>"
                                 ));
                             }
                             out.push('\n');
@@ -1084,7 +1084,7 @@ mod entry_meta_tests {
         let out = transform_references(body, "en");
         assert!(out.contains("## References\n"));
         assert!(out.contains("<div class=\"sep-bibliography-marker\"></div>"));
-        assert!(out.contains("- Kosso, P., 1992. *Reading the Book of Nature*. <a class=\"sep-bib-backref\" data-key=\"kosso-1992\" href=\"#\" aria-label=\"返回正文引用\">↩</a>"));
+        assert!(out.contains("- Kosso, P., 1992. *Reading the Book of Nature*. <a class=\"sep-bib-backref\" data-key=\"kosso-1992\" href=\"#\" aria-label=\"Back to reference\">↩</a>"));
         // 英文保留文献标记与定义，供 littlefoot 气泡与“返回正文”使用。
         assert!(out.contains("Intro (Kosso 1992)[^kosso-1992] and note.[^note-1]"));
         assert!(out.contains("[^kosso-1992]: Kosso, P., 1992. *Reading the Book of Nature*."));
