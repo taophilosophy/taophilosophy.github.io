@@ -1106,6 +1106,19 @@ mod math_mode_tests {
         assert!(out.contains("$\u{2044}$"), "{out}");
         assert!(out.contains(r"\unicode{xZZZZ}"), "{out}");
     }
+
+    #[test]
+    fn dollar_in_image_alt_does_not_eat_link() {
+        let mut c = counts();
+        let out = transform_segment(
+            "![circle with P1 with a line labeled '1' to the right pointing to '$1M'](../assets/decision-theory-descriptive/fig2a.svg)",
+            "en/d/decision-theory-descriptive.md",
+            Path::new("../docs"),
+            &mut c,
+        );
+        // alt 里的单个 $ 不应把后续 `](…)` 吞进公式；目标应被重写为站点路径。
+        assert!(out.contains("](/en/assets/decision-theory-descriptive/fig2a.svg)"), "{out}");
+    }
 }
 
 #[cfg(test)]
@@ -1648,6 +1661,17 @@ fn transform_segment(seg: &str, full_rel: &str, repo: &Path, counts: &mut Counts
                 out.push_str(&seg[abs..abs + 1]);
                 i = abs + 1;
                 continue;
+            }
+            // 单个 `$` 只有在本行内成对、且不跨越 Markdown 链接时才算行内公式；
+            // 图片 alt 里的货币符号（如 `$1M`）否则会把后续 `](…)` 一并吞进公式。
+            if kind == 4 {
+                let after = &seg[abs + 1..];
+                let paired = after.find('$').is_some_and(|p| !after[..p].contains("]("));
+                if !paired {
+                    out.push('$');
+                    i = abs + 1;
+                    continue;
+                }
             }
             let (text, len, mode) = match kind {
                 3 => ("$$", 2, MathMode::Double),
