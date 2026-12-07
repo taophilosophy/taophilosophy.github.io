@@ -798,8 +798,10 @@ fn strip_leading_meta<'a>(body: &'a str, authors: &[String], lang: &str) -> &'a 
         if removed >= 3 {
             break;
         }
+        // 中文首发行有两种形态：引用块 `> *首次发表于…*` 与裸斜体 `*首次发表于…*`
+        // （habermas 属后者，此前漏剥，正文与题区重复）。
         let is_pubinfo = (trimmed.starts_with("**First published ") && trimmed.ends_with("**"))
-            || (trimmed.starts_with("> *")
+            || ((trimmed.starts_with("> *") || trimmed.starts_with('*'))
                 && (trimmed.contains("首次发表于") || trimmed.contains("首次發表"))
                 && trimmed.ends_with('*'));
         let is_author = author_line.as_deref().is_some_and(|a| trimmed == a);
@@ -1159,6 +1161,12 @@ mod entry_meta_tests {
     #[test]
     fn strips_zh_pubinfo_blockquote() {
         let body = "> *首次发表于 2023 年 1 月 11 日。*\n\n正文\n";
+        assert_eq!(strip_leading_meta(body, &[], "zh"), "正文\n");
+    }
+
+    #[test]
+    fn strips_zh_pubinfo_bare_italic() {
+        let body = "*首次发表于 2023 年 9 月 15 日。*\n\n正文\n";
         assert_eq!(strip_leading_meta(body, &[], "zh"), "正文\n");
     }
 
