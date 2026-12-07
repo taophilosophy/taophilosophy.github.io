@@ -127,7 +127,8 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
         fs::remove_dir_all(out).map_err(|e| format!("清理 {} 失败: {e}", out.display()))?;
     }
     if static_dir.exists() {
-        fs::remove_dir_all(static_dir).map_err(|e| format!("清理 {} 失败: {e}", static_dir.display()))?;
+        fs::remove_dir_all(static_dir)
+            .map_err(|e| format!("清理 {} 失败: {e}", static_dir.display()))?;
     }
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
 
@@ -142,8 +143,28 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
     let mut dirs: BTreeSet<(String, String)> = BTreeSet::new();
     let mut index_dirs: BTreeSet<(String, String)> = BTreeSet::new();
 
-    stage_lang(docs, out, "zh", &summary, &versions, &git_times, &mut dirs, &mut index_dirs, &mut stats)?;
-    stage_lang(docs, out, "en", &summary, &versions, &git_times, &mut dirs, &mut index_dirs, &mut stats)?;
+    stage_lang(
+        docs,
+        out,
+        "zh",
+        &summary,
+        &versions,
+        &git_times,
+        &mut dirs,
+        &mut index_dirs,
+        &mut stats,
+    )?;
+    stage_lang(
+        docs,
+        out,
+        "en",
+        &summary,
+        &versions,
+        &git_times,
+        &mut dirs,
+        &mut index_dirs,
+        &mut stats,
+    )?;
 
     write_sections(out, &dirs, &index_dirs, &summary)?;
     stats.sections = dirs.len() + 2;
@@ -167,7 +188,10 @@ fn load_versions(docs: &Path) -> Result<HashMap<String, Version>, String> {
     let path = docs.join("baseline").join("entries.json");
     let raw = fs::read_to_string(&path).map_err(|e| format!("读 {} 失败: {e}", path.display()))?;
     let root: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    let entries = root.get("entries").and_then(|v| v.as_array()).ok_or("entries.json 缺 entries 数组")?;
+    let entries = root
+        .get("entries")
+        .and_then(|v| v.as_array())
+        .ok_or("entries.json 缺 entries 数组")?;
 
     let mut map = HashMap::new();
     for e in entries {
@@ -252,7 +276,9 @@ fn load_summary(path: &Path) -> Summary {
         });
         out.title.entry(key).or_insert(title);
         if !group.is_empty() {
-            out.group_title.entry(group.clone()).or_insert_with(|| group.clone());
+            out.group_title
+                .entry(group.clone())
+                .or_insert_with(|| group.clone());
         }
     }
     out
@@ -280,7 +306,14 @@ fn load_git_times(docs: &Path) -> HashMap<String, String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(docs)
-        .args(["log", "--pretty=format:%ct", "--name-only", "--no-renames", "--", "."])
+        .args([
+            "log",
+            "--pretty=format:%ct",
+            "--name-only",
+            "--no-renames",
+            "--",
+            ".",
+        ])
         .output();
     let Ok(output) = output else { return map };
     if !output.status.success() {
@@ -381,11 +414,19 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-fn write_homepage(docs: &Path, out: &Path, lang: &str, git_times: &HashMap<String, String>) -> Result<(), String> {
+fn write_homepage(
+    docs: &Path,
+    out: &Path,
+    lang: &str,
+    git_times: &HashMap<String, String>,
+) -> Result<(), String> {
     let (src, full_rel) = if lang == "zh" {
         (docs.join("README.md"), "README.md".to_string())
     } else {
-        (docs.join("en").join("README.md"), "en/README.md".to_string())
+        (
+            docs.join("en").join("README.md"),
+            "en/README.md".to_string(),
+        )
     };
     let raw = fs::read_to_string(&src).map_err(|e| e.to_string())?;
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
@@ -410,13 +451,21 @@ fn write_homepage(docs: &Path, out: &Path, lang: &str, git_times: &HashMap<Strin
         s.push_str("aliases = [\"/zh/\"]\n");
     }
     let _ = git_times;
-    s.push_str(&format!("\n[extra]\nlang = {}\nsource = {}\n", toml_string(lang), toml_string(&full_rel)));
+    s.push_str(&format!(
+        "\n[extra]\nlang = {}\nsource = {}\n",
+        toml_string(lang),
+        toml_string(&full_rel)
+    ));
     s.push_str("+++\n\n");
     s.push_str(&body);
     if !body.ends_with('\n') {
         s.push('\n');
     }
-    let dest = out.join(if lang == "zh" { "_index.md" } else { "_index.en.md" });
+    let dest = out.join(if lang == "zh" {
+        "_index.md"
+    } else {
+        "_index.en.md"
+    });
     fs::write(dest, s).map_err(|e| e.to_string())
 }
 
@@ -427,11 +476,17 @@ fn staged_name(rel: &Path, lang: &str) -> (PathBuf, bool) {
     let file = if is_readme {
         PathBuf::from("_index.md")
     } else {
-        let stem = rel.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
+        let stem = rel
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("untitled");
         PathBuf::from(format!("{}.md", slug_component(stem)))
     };
     let file = if lang == "en" {
-        let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("_index");
+        let stem = file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("_index");
         PathBuf::from(format!("{stem}.en.md"))
     } else {
         file
@@ -455,7 +510,9 @@ fn stage_lang(
     if !root.is_dir() {
         return Ok(());
     }
-    walk_dir(&root, &root, docs, out, lang, summary, versions, git_times, dirs, index_dirs, stats)
+    walk_dir(
+        &root, &root, docs, out, lang, summary, versions, git_times, dirs, index_dirs, stats,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -486,7 +543,9 @@ fn walk_dir(
             if name == "assets" {
                 continue;
             }
-            walk_dir(&path, root, docs, out, lang, summary, versions, git_times, dirs, index_dirs, stats)?;
+            walk_dir(
+                &path, root, docs, out, lang, summary, versions, git_times, dirs, index_dirs, stats,
+            )?;
             continue;
         }
         if path.extension().and_then(|s| s.to_str()) != Some("md") {
@@ -507,7 +566,10 @@ fn walk_dir(
         }
         let rel_str = rel.to_string_lossy().replace('\\', "/");
         let full_rel = format!("{lang}/{rel_str}");
-        let dir_rel = rel.parent().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        let dir_rel = rel
+            .parent()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
 
         let (staged_rel, is_readme) = staged_name(&rel, lang);
         if is_readme {
@@ -549,7 +611,9 @@ fn walk_dir(
         s.push_str("+++\n");
         s.push_str(&format!("title = {}\n", toml_string(&title)));
         if is_readme {
-            s.push_str(&format!("template = \"section.html\"\nsort_by = \"{sort_by}\"\n"));
+            s.push_str(&format!(
+                "template = \"section.html\"\nsort_by = \"{sort_by}\"\n"
+            ));
             if lang == "zh" && !dir_rel.is_empty() {
                 s.push_str(&format!("aliases = [\"/zh/{dir_rel}/\"]\n"));
             }
@@ -581,15 +645,29 @@ fn walk_dir(
         }
         if let Some(v) = &ver {
             if !v.authors.is_empty() {
-                let list = v.authors.iter().map(|a| toml_string(&display_author(a))).collect::<Vec<_>>().join(", ");
+                let list = v
+                    .authors
+                    .iter()
+                    .map(|a| toml_string(&display_author(a)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 s.push_str(&format!("authors = [{}]\n", list));
             }
             if !v.source_url.is_empty() || !v.sha256.is_empty() {
                 s.push_str("\n[extra.version]\n");
                 s.push_str(&format!("source_url = {}\n", toml_string(&v.source_url)));
-                s.push_str(&format!("edition = {}\n", toml_string(&localize_date(&v.edition, lang))));
-                s.push_str(&format!("first_published = {}\n", toml_string(&localize_date(&v.first_published, lang))));
-                s.push_str(&format!("substantive_revision = {}\n", toml_string(&localize_date(&v.substantive_revision, lang))));
+                s.push_str(&format!(
+                    "edition = {}\n",
+                    toml_string(&localize_date(&v.edition, lang))
+                ));
+                s.push_str(&format!(
+                    "first_published = {}\n",
+                    toml_string(&localize_date(&v.first_published, lang))
+                ));
+                s.push_str(&format!(
+                    "substantive_revision = {}\n",
+                    toml_string(&localize_date(&v.substantive_revision, lang))
+                ));
                 s.push_str(&format!("sha256 = {}\n", toml_string(&v.sha256)));
             }
         }
@@ -635,7 +713,11 @@ fn write_sections(
             title = g.clone();
         }
         let sort_by = if lang == "zh" { "weight" } else { "title" };
-        let file = if lang == "zh" { "_index.md" } else { "_index.en.md" };
+        let file = if lang == "zh" {
+            "_index.md"
+        } else {
+            "_index.en.md"
+        };
         let mut body = format!(
             "+++\ntitle = \"{}\"\ntemplate = \"section.html\"\nsort_by = \"{sort_by}\"\n",
             title.replace('"', "\\\"")
@@ -671,7 +753,11 @@ fn copy_assets(docs: &Path, static_dir: &Path) -> Result<(), String> {
     for lang in ["zh", "en"] {
         let src = docs.join(lang).join("assets");
         if src.is_dir() {
-            let dst = if lang == "zh" { static_dir.join("assets") } else { static_dir.join("en").join("assets") };
+            let dst = if lang == "zh" {
+                static_dir.join("assets")
+            } else {
+                static_dir.join("en").join("assets")
+            };
             fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
             copy_dir(&src, &dst)?;
         }
@@ -680,7 +766,10 @@ fn copy_assets(docs: &Path, static_dir: &Path) -> Result<(), String> {
 }
 
 fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
-    let mut entries: Vec<_> = fs::read_dir(src).map_err(|e| e.to_string())?.filter_map(|e| e.ok()).collect();
+    let mut entries: Vec<_> = fs::read_dir(src)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .collect();
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let s = entry.path();
@@ -753,7 +842,8 @@ fn clean_title(title: &str) -> String {
     if before.is_empty() || inner.contains('(') || (!authorish && inner.len() > 120) {
         return t.to_string();
     }
-    if inner.contains('。') || inner.contains('？') || inner.contains('！') || inner.contains('；') {
+    if inner.contains('。') || inner.contains('？') || inner.contains('！') || inner.contains('；')
+    {
         return t.to_string();
     }
     before.to_string()
@@ -761,7 +851,9 @@ fn clean_title(title: &str) -> String {
 
 fn first_h1(body: &str) -> Option<String> {
     body.lines().find_map(|line| {
-        line.strip_prefix("# ").map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+        line.strip_prefix("# ")
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
     })
 }
 
@@ -786,7 +878,11 @@ fn strip_leading_h1(body: &str) -> &str {
 /// 会让英文页出现两条“首发/修订”，并带粗体或斜体。只处理开头连续行，最多 3 行；
 /// 匹配不到就原样返回。英文补充材料页的转换说明块也一并去掉。
 fn strip_leading_meta<'a>(body: &'a str, authors: &[String], lang: &str) -> &'a str {
-    let author_line = if authors.is_empty() { None } else { Some(format!("*{}*", authors.join(", "))) };
+    let author_line = if authors.is_empty() {
+        None
+    } else {
+        Some(format!("*{}*", authors.join(", ")))
+    };
     let mut offset = 0;
     let mut removed = 0;
     for line in body.split_inclusive('\n') {
@@ -855,7 +951,8 @@ fn clean_annotated_headings(body: &str, lang: &str) -> String {
 
 /// 识别文献节标题：英文 `## References（引用注释）` → `## References`，
 /// 中文 `## 参考文献（引用注释）` → `## 参考文献`；已裸标题也返回。
-fn reference_heading(line: &str, lang: &str) -> Option<(String, String)> {    let trimmed = line.trim();
+fn reference_heading(line: &str, lang: &str) -> Option<(String, String)> {
+    let trimmed = line.trim();
     let space = trimmed.find(' ')?;
     let hashes = &trimmed[..space];
     if hashes.len() < 2 || !hashes.chars().all(|c| c == '#') {
@@ -1000,7 +1097,8 @@ fn transform_references(body: &str, lang: &str) -> String {
             continue;
         }
         if !in_fence {
-            if trimmed.starts_with('>') && trimmed.contains("原文参考文献已转为脚注引用") {
+            if trimmed.starts_with('>') && trimmed.contains("原文参考文献已转为脚注引用")
+            {
                 continue;
             }
             if let Some((hashes, title)) = reference_heading(&line, lang) {
@@ -1040,12 +1138,98 @@ fn transform_references(body: &str, lang: &str) -> String {
 }
 
 #[cfg(test)]
-mod math_mode_tests {
-    use super::{Counts, replace_unicode_macros, transform_segment, wrap_math};
+mod link_fallback_tests {
+    use super::{unwrap_dead_html_links, Counts};
     use std::path::Path;
 
     fn counts() -> Counts {
-        Counts { md_links: 0, rewritten: 0, unresolved: 0, sup: 0, sub: 0, ids: 0 }
+        Counts {
+            md_links: 0,
+            rewritten: 0,
+            unresolved: 0,
+            sup: 0,
+            sub: 0,
+            ids: 0,
+        }
+    }
+
+    #[test]
+    fn missing_md_link_falls_back_to_label() {
+        let mut c = counts();
+        let out = super::transform_segment(
+            "[https://plato.stanford.edu/archives/fall2008/entries/causation-process/](../c/causation-process.md)",
+            "en/a/adaptationism.md",
+            Path::new("repo"),
+            &mut c,
+        );
+        assert_eq!(
+            out,
+            "https://plato.stanford.edu/archives/fall2008/entries/causation-process/"
+        );
+        assert_eq!(c.unresolved, 1);
+    }
+
+    #[test]
+    fn missing_md_link_keeps_escaped_label_brackets() {
+        let mut c = counts();
+        let out = super::transform_segment(
+            "[a \\[b\\]](../x/missing.md)",
+            "en/a/x.md",
+            Path::new("repo"),
+            &mut c,
+        );
+        assert_eq!(out, "a \\[b\\]");
+    }
+
+    #[test]
+    fn dead_html_anchor_unwraps_to_text() {
+        let line = r#"<sup>[<a href="notes.html#note-1" id="ref-1">1</a>]</sup>"#;
+        let out = unwrap_dead_html_links(line, "en/b/buddhism-tiantai.md", Path::new("repo"))
+            .expect("dead html link should be unwrapped");
+        assert_eq!(out, "<sup>[1]</sup>");
+    }
+
+    #[test]
+    fn dead_html_anchor_unwraps_and_image_survives() {
+        let line = r#"<a href="notes.html#note-1">1</a> and <img src="../assets/x.png">"#;
+        let out = unwrap_dead_html_links(line, "en/b/x.md", Path::new("repo"));
+        assert!(out.is_some());
+        // 只拆死链 <a>，图片保持原样。
+        assert_eq!(out.unwrap(), r#"1 and <img src="../assets/x.png">"#);
+    }
+
+    #[test]
+    fn existing_md_target_rewrites_to_site_url() {
+        let dir = std::env::temp_dir().join(format!("sep-md-link-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("en/c")).unwrap();
+        std::fs::write(dir.join("en/c/causation-process.md"), "x").unwrap();
+        let mut c = counts();
+        let out = super::transform_segment(
+            "[Causation](../c/causation-process.md)",
+            "en/a/x.md",
+            &dir,
+            &mut c,
+        );
+        assert_eq!(out, "[Causation](/en/c/causation-process/)");
+        assert_eq!(c.rewritten, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod math_mode_tests {
+    use super::{replace_unicode_macros, transform_segment, wrap_math, Counts};
+    use std::path::Path;
+
+    fn counts() -> Counts {
+        Counts {
+            md_links: 0,
+            rewritten: 0,
+            unresolved: 0,
+            sup: 0,
+            sub: 0,
+            ids: 0,
+        }
     }
 
     #[test]
@@ -1092,8 +1276,14 @@ mod math_mode_tests {
         assert!(out.contains("$x^{2}$"), "{out}");
         assert!(out.contains("$$\\frac{1}{2}$$"), "{out}");
         // 含 `_`／`<` 的公式实体化后包裹，Markdown 不再拆强调。
-        assert!(out.contains("<span class=\"sep-math\">$x&#95;{1}$</span>"), "{out}");
-        assert!(out.contains("<span class=\"sep-math\">$a &lt; b$</span>"), "{out}");
+        assert!(
+            out.contains("<span class=\"sep-math\">$x&#95;{1}$</span>"),
+            "{out}"
+        );
+        assert!(
+            out.contains("<span class=\"sep-math\">$a &lt; b$</span>"),
+            "{out}"
+        );
     }
 
     #[test]
@@ -1119,7 +1309,10 @@ mod math_mode_tests {
             &mut c,
         );
         // alt 里的单个 $ 不应把后续 `](…)` 吞进公式；目标应被重写为站点路径。
-        assert!(out.contains("](/en/assets/decision-theory-descriptive/fig2a.svg)"), "{out}");
+        assert!(
+            out.contains("](/en/assets/decision-theory-descriptive/fig2a.svg)"),
+            "{out}"
+        );
     }
 }
 
@@ -1203,7 +1396,10 @@ mod entry_meta_tests {
 }
 
 fn stem(path: &Path) -> String {
-    path.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled").to_string()
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("untitled")
+        .to_string()
 }
 
 fn toml_string(s: &str) -> String {
@@ -1344,9 +1540,17 @@ fn heading_with_id(line: &str, ids: &mut HashMap<String, usize>) -> Option<Strin
         return None;
     }
     let base = heading_slug(&plain_heading(text));
-    let base = if base.is_empty() { "section".to_string() } else { base };
+    let base = if base.is_empty() {
+        "section".to_string()
+    } else {
+        base
+    };
     let count = ids.entry(base.clone()).or_insert(0);
-    let id = if *count == 0 { base.clone() } else { format!("{base}-{count}") };
+    let id = if *count == 0 {
+        base.clone()
+    } else {
+        format!("{base}-{count}")
+    };
     *count += 1;
     let mut result = format!("{} {}", "#".repeat(hashes), text);
     result.push_str(&format!(" {{#{id}}}"));
@@ -1357,7 +1561,12 @@ fn heading_with_id(line: &str, ids: &mut HashMap<String, usize>) -> Option<Strin
 }
 
 /// 引用式定义 `[id]: target "title"` 的目标改写（图片与内链都可能用它）。
-fn rewrite_reference(line: &str, full_rel: &str, repo: &Path, counts: &mut Counts) -> Option<String> {
+fn rewrite_reference(
+    line: &str,
+    full_rel: &str,
+    repo: &Path,
+    counts: &mut Counts,
+) -> Option<String> {
     let trimmed = line.trim_start();
     if !trimmed.starts_with('[') {
         return None;
@@ -1420,7 +1629,8 @@ fn wrap_math(body: &str) -> String {
     }
 
     fn needs_wrap(s: &str) -> bool {
-        s.chars().any(|c| matches!(c, '_' | '*' | '[' | ']' | '`' | '~' | '|' | '<' | '>'))
+        s.chars()
+            .any(|c| matches!(c, '_' | '*' | '[' | ']' | '`' | '~' | '|' | '<' | '>'))
     }
 
     fn escape_math(s: &str) -> String {
@@ -1454,8 +1664,8 @@ fn wrap_math(body: &str) -> String {
         if rest.starts_with("\\[") {
             return Some((2, "\\]", true));
         }
-        if rest.starts_with('$') {
-            let next = rest[1..].chars().next();
+        if let Some(stripped) = rest.strip_prefix('$') {
+            let next = stripped.chars().next();
             if matches!(next, Some(c) if !c.is_whitespace()) {
                 return Some((1, "$", false));
             }
@@ -1503,8 +1713,8 @@ fn wrap_math(body: &str) -> String {
             at_line_start = true;
             continue;
         }
-        if rest.starts_with('`') {
-            if let Some(p) = rest[1..].find('`') {
+        if let Some(stripped) = rest.strip_prefix('`') {
+            if let Some(p) = stripped.find('`') {
                 let end = p + 2;
                 out.push_str(&rest[..end]);
                 i += end;
@@ -1545,8 +1755,20 @@ fn wrap_math(body: &str) -> String {
     out
 }
 
-fn transform(body: &str, full_rel: &str, repo: &Path, ids: &mut HashMap<String, usize>) -> (String, Counts) {
-    let mut counts = Counts { md_links: 0, rewritten: 0, unresolved: 0, sup: 0, sub: 0, ids: 0 };
+fn transform(
+    body: &str,
+    full_rel: &str,
+    repo: &Path,
+    ids: &mut HashMap<String, usize>,
+) -> (String, Counts) {
+    let mut counts = Counts {
+        md_links: 0,
+        rewritten: 0,
+        unresolved: 0,
+        sup: 0,
+        sub: 0,
+        ids: 0,
+    };
     let mut out = String::with_capacity(body.len() + 128);
     let mut in_fence = false;
     let mut fence_marker = String::new();
@@ -1570,19 +1792,26 @@ fn transform(body: &str, full_rel: &str, repo: &Path, ids: &mut HashMap<String, 
         }
         let mut owned = String::new();
         let mut refbuf = String::new();
-        let line: &str = if let Some(h) = heading_with_id(line, ids) {
+        let mut unhooked = String::new();
+        let base_line: &str = if let Some(r) = unwrap_dead_html_links(line, full_rel, repo) {
+            unhooked.push_str(&r);
+            &unhooked
+        } else {
+            line
+        };
+        let line: &str = if let Some(h) = heading_with_id(base_line, ids) {
             counts.ids += 1;
             owned.push_str(&h);
             &owned
-        } else if let Some(r) = rewrite_reference(line, full_rel, repo, &mut counts) {
+        } else if let Some(r) = rewrite_reference(base_line, full_rel, repo, &mut counts) {
             refbuf.push_str(&r);
             &refbuf
-        } else if let Some(r) = rewrite_html_attrs(line, full_rel, repo, &mut counts) {
+        } else if let Some(r) = rewrite_html_attrs(base_line, full_rel, repo, &mut counts) {
             refbuf.clear();
             refbuf.push_str(&r);
             &refbuf
         } else {
-            line
+            base_line
         };
         for (idx, segment) in line.split('`').enumerate() {
             if idx > 0 {
@@ -1741,6 +1970,19 @@ fn transform_segment(seg: &str, full_rel: &str, repo: &Path, counts: &mut Counts
             }
             if is_md {
                 counts.unresolved += 1;
+                // 目标本地不存在：回退纯文本，去掉 `[label](missing.md)` 的链接外壳。
+                // 图片保留原样，拆掉 `![]()` 会把图片变成裸文字。
+                if let Some(open) = link_label_start(seg, abs) {
+                    if !(open > 0 && seg.as_bytes()[open - 1] == b'!') {
+                        let drop = abs - open;
+                        if out.len() >= drop {
+                            out.truncate(out.len() - drop);
+                            out.push_str(&seg[open + 1..abs]);
+                        }
+                        i = abs + 2 + close + 1;
+                        continue;
+                    }
+                }
             }
             out.push_str(&seg[abs..abs + 2 + close + 1]);
             i = abs + 2 + close + 1;
@@ -1752,8 +1994,97 @@ fn transform_segment(seg: &str, full_rel: &str, repo: &Path, counts: &mut Counts
     out
 }
 
+/// 从 `](` 的左方括号 `]`（闭括号下标）向前找匹配的 `[`；跳过 `\[`、`\]`。
+fn link_label_start(seg: &str, close: usize) -> Option<usize> {
+    let bytes = seg.as_bytes();
+    let mut depth = 1usize;
+    let mut i = close;
+    while i > 0 {
+        i -= 1;
+        match bytes[i] {
+            b']' if !escaped_at(bytes, i) => depth += 1,
+            b'[' if !escaped_at(bytes, i) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn escaped_at(bytes: &[u8], i: usize) -> bool {
+    let mut n = 0usize;
+    let mut j = i;
+    while j > 0 && bytes[j - 1] == b'\\' {
+        n += 1;
+        j -= 1;
+    }
+    n % 2 == 1
+}
+
+/// 原生 HTML 里指向不存在本地文件的文档链接（`notes.html#…`、`../x/y.md`）拆成纯文本。
+/// 目标存在的链接保持原样，交给 `rewrite_html_attrs` 改写成站点 URL。
+fn unwrap_dead_html_links(line: &str, full_rel: &str, repo: &Path) -> Option<String> {
+    if !line.contains("<a ") {
+        return None;
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0usize;
+    let mut changed = false;
+    while let Some(pos) = line[i..].find("<a ") {
+        let start = i + pos;
+        out.push_str(&line[i..start]);
+        let Some(gt) = line[start..].find('>') else {
+            out.push_str(&line[start..]);
+            return changed.then_some(out);
+        };
+        let open_end = start + gt + 1;
+        let Some(close_rel) = line[open_end..].find("</a>") else {
+            out.push_str(&line[start..open_end]);
+            i = open_end;
+            continue;
+        };
+        let close_start = open_end + close_rel;
+        let tag = &line[start..open_end];
+        let href = tag.find("href=\"").and_then(|h| {
+            let s = h + 6;
+            tag[s..].find('"').map(|e| &tag[s..s + e])
+        });
+        let dead = href.is_some_and(|h| {
+            let path = h.split('#').next().unwrap_or("");
+            (path.ends_with(".md") || path.ends_with(".html"))
+                && !h.starts_with('/')
+                && !h.starts_with('#')
+                && !h.contains("://")
+                && resolve_target(h, full_rel, repo).is_none()
+        });
+        if dead {
+            out.push_str(&line[open_end..close_start]);
+            i = close_start + 4;
+            changed = true;
+        } else {
+            out.push_str(&line[start..open_end]);
+            i = open_end;
+        }
+    }
+    out.push_str(&line[i..]);
+    if changed {
+        Some(out)
+    } else {
+        None
+    }
+}
+
 /// 改写正文里的原生 HTML 相对链接（`<img src="../assets/...">` 等）。
-fn rewrite_html_attrs(line: &str, full_rel: &str, repo: &Path, counts: &mut Counts) -> Option<String> {
+fn rewrite_html_attrs(
+    line: &str,
+    full_rel: &str,
+    repo: &Path,
+    counts: &mut Counts,
+) -> Option<String> {
     let mut out = String::with_capacity(line.len());
     let mut i = 0usize;
     let mut changed = false;
