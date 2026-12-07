@@ -918,9 +918,13 @@ fn strip_bib_markers(line: &str, keys: &HashSet<String>) -> String {
 }
 
 /// 把 yuanwen 工作稿的“引用注释”形态转成阅读形态：
-/// 标题回到 References／参考文献，去掉转换说明，文献条目从文末脚注定义移到标题下，
-/// 文内 `[^key]` 标记随之移除（作者-年份仍在正文）。真正的脚注保持脚注。
+/// 标题回到 References／参考文献，去掉转换说明，文献条目从文末脚注定义移到标题下。
+/// 英文保留文内 `[^key]` 标记与定义，交给 littlefoot 做气泡与“返回正文”；
+/// 中文沿用文献回列形态，标记移除（作者-年份仍在正文）。真正的脚注保持脚注。
 fn transform_references(body: &str, lang: &str) -> String {
+    // 英文的参考文献同时是脚注源：列表给 References 节，定义给气泡。
+    // 中文译文暂不提供气泡，维持 2026-12-06 的文献回列。
+    let keep_markers = lang == "en";
     let mut has_heading = false;
     let mut in_fence = false;
     for line in body.split_inclusive('\n') {
@@ -951,12 +955,38 @@ fn transform_references(body: &str, lang: &str) -> String {
         if !in_fence {
             if let Some((key, text)) = bibliography_def(line) {
                 biblio.push((key, text));
+                // 英文定义原样留在文末，让 Zola 渲染脚注；中文随列表搬走。
+                if keep_markers {
+                    kept.push(line.to_string());
+                }
                 continue;
             }
         }
         kept.push(line.to_string());
     }
     let keys: HashSet<String> = biblio.iter().map(|(k, _)| k.clone()).collect();
+    // 英文列表回链只给正文真正引用过的条目，避免 `#fr-<key>-1` 死锚点。
+    let mut cited: HashSet<String> = HashSet::new();
+    if keep_markers {
+        for line in &kept {
+            if bibliography_def(line).is_some() {
+                continue;
+            }
+            let mut rest = line.as_str();
+            while let Some(pos) = rest.find("[^") {
+                rest = &rest[pos + 2..];
+                if let Some(end) = rest.find(']') {
+                    let k = &rest[..end];
+                    if keys.contains(k) {
+                        cited.insert(k.to_string());
+                    }
+                    rest = &rest[end + 1..];
+                } else {
+                    break;
+                }
+            }
+        }
+    }
 
     let mut out = String::with_capacity(body.len() + biblio.len() * 16);
     let mut in_fence = false;
@@ -975,10 +1005,21 @@ fn transform_references(body: &str, lang: &str) -> String {
                 out.push_str(&format!("{hashes} {title}\n\n"));
                 if !biblio.is_empty() {
                     out.push_str("<div class=\"sep-bibliography-marker\"></div>\n\n");
-                    for (_, text) in &biblio {
+                    for (key, text) in &biblio {
                         if !text.is_empty() {
                             out.push_str("- ");
                             out.push_str(text);
+                            // 引用锚点由 Zola 渲染脚注时生成，Markdown 里写死会被
+                            // link_checker 判缺失；带 data-key 交给主题脚本运行时解析。
+                            if keep_markers && cited.contains(key) {
+                                let attr = key
+                                    .replace('&', "&amp;")
+                                    .replace('"', "&quot;")
+                                    .replace('<', "&lt;");
+                                out.push_str(&format!(
+                                    " <a class=\"sep-bib-backref\" data-key=\"{attr}\" href=\"#\" aria-label=\"返回正文引用\">↩</a>"
+                                ));
+                            }
                             out.push('\n');
                         }
                     }
@@ -987,7 +1028,7 @@ fn transform_references(body: &str, lang: &str) -> String {
                 continue;
             }
         }
-        if !in_fence && !keys.is_empty() {
+        if !in_fence && !keep_markers && !keys.is_empty() {
             out.push_str(&strip_bib_markers(&line, &keys));
         } else {
             out.push_str(&line);
@@ -1038,16 +1079,28 @@ mod entry_meta_tests {
     }
 
     #[test]
-    fn moves_bibliography_under_references() {
+    fn moves_bibliography_under_references_and_keeps_en_footnotes() {
         let body = "Intro (Kosso 1992)[^kosso-1992] and note.[^note-1]\n\n## References（引用注释）\n\n> 原文参考文献已转为脚注引用：文内“作者-年份”引用组后附 [^key] 标记，完整条目见本文末脚注定义。\n\n## Academic Tools\n\n...\n\n[^kosso-1992]: Kosso, P., 1992. *Reading the Book of Nature*.\n\n[^note-1]: A real note.\n";
         let out = transform_references(body, "en");
         assert!(out.contains("## References\n"));
         assert!(out.contains("<div class=\"sep-bibliography-marker\"></div>"));
-        assert!(out.contains("- Kosso, P., 1992. *Reading the Book of Nature*."));
-        assert!(out.contains("Intro (Kosso 1992) and note.[^note-1]"));
-        assert!(!out.contains("[^kosso-1992]"));
+        assert!(out.contains("- Kosso, P., 1992. *Reading the Book of Nature*. <a class=\"sep-bib-backref\" data-key=\"kosso-1992\" href=\"#\" aria-label=\"返回正文引用\">↩</a>"));
+        // 英文保留文献标记与定义，供 littlefoot 气泡与“返回正文”使用。
+        assert!(out.contains("Intro (Kosso 1992)[^kosso-1992] and note.[^note-1]"));
+        assert!(out.contains("[^kosso-1992]: Kosso, P., 1992. *Reading the Book of Nature*."));
         assert!(out.contains("[^note-1]: A real note."));
         assert!(!out.contains("原文参考文献已转为脚注引用"));
+    }
+
+    #[test]
+    fn zh_bibliography_still_moves_out_of_footnotes() {
+        let body = "正文（科索 1992）[^kosso-1992] 与注。[^note-1]\n\n## 参考文献（引用注释）\n\n## 学术工具\n\n[^kosso-1992]: 科索，1992。\n\n[^note-1]: 真正的注。\n";
+        let out = transform_references(body, "zh");
+        assert!(out.contains("## 参考文献\n"));
+        assert!(out.contains("- 科索，1992。"));
+        assert!(out.contains("正文（科索 1992） 与注。[^note-1]"));
+        assert!(!out.contains("[^kosso-1992]"));
+        assert!(out.contains("[^note-1]: 真正的注。"));
     }
 
     #[test]
