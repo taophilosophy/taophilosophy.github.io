@@ -194,7 +194,8 @@ jobs:
           test -f public/metrics.json
           test -f content/toc.doc.a.zh.json
           test -f content/toc.catalog.a.zh.json
-          grep -q 'data-catalog-panel="catalog"' public/a/abduction/index.html
+          # zola --minify 会去掉属性引号，断言匹配无引号形态。
+          grep -q 'data-catalog-panel=catalog' public/a/abduction/index.html
           grep -q "sep-nav" public/a/abduction/index.html
           grep -q "<em>insolubilia</em>" public/en/s/sophismata/index.html
           echo "html=$(find public -name '*.html' | wc -l)"
