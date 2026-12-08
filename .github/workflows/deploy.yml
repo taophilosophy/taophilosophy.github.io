@@ -2,10 +2,15 @@ name: 站点部署（Zola + Rust 构建器 + Pagefind）
 
 # 更新通道：
 #   * push（main）—— 壳仓代码（builder／主题指针／站点配置／工作流）改动即构建
-#   * schedule（:07/:37；GitHub 对公开仓有节流）—— 拉 docs 与 themes 到上游最新，
-#     任一指针有变才构建
+#   * schedule（UTC 03:17／09:17／15:17／21:17，每日 4 拍）—— 低频 cron 只负责开窗口，
+#     窗口内由 tools/poll-upstream.sh 每 5 分钟轮询两个上游仓；有变即构建
 #   * workflow_dispatch（sync_docs=true，默认）—— 手动拉取 docs＋themes 并部署
 #   * workflow_dispatch（sync_docs=false）—— 不拉取，按当前指针重放
+#
+# 为什么不是每 30 分钟 cron（2026-12-08 实测）：原 `7,37 * * * *` 的 59 次运行中位间隔
+# 8.37 小时、最长 25.3 小时（约 3 次/天），高频 cron 被 GitHub 实质降频；而内容仓每日
+# 3 次的低频 cron 从未漏拍。故改为「低频 cron 开窗口 + 窗口内自轮询」，把检查频率从
+# cron 解耦。轮询窗口 90 分钟、间隔 5 分钟，每拍最多 18 次廉价 ls-remote。
 #
 # 构建链只有一条：Bun 编排 → Rust 构建器暂存 → Zola 渲染 → Pagefind 索引。
 # docs 与 themes 两个子模块每次一同更新；同步提交带 [skip ci]，避免自触发。
@@ -18,7 +23,8 @@ on:
         type: boolean
         default: true
   schedule:
-    - cron: "7,37 * * * *"
+    # 低频 cron：每日 4 拍，错开整点与内容仓的 01/09/17 点定时。
+    - cron: "17 3,9,15,21 * * *"
   push:
     branches: [main]
 
@@ -35,6 +41,7 @@ jobs:
       contents: write
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.sync_docs }}
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     outputs:
       changes_made: ${{ steps.check.outputs.changes_made }}
     steps:
@@ -43,13 +50,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: 更新 docs 与 themes 子模块
-        run: git submodule update --init --remote docs themes/zola-sep
-
       - name: 配置 git
         run: |
           git config --global user.name "ykla"
           git config --global user.email "yklaxds@gmail.com"
+
+      # 定时档开 90 分钟窗口轮询（约 18 拍）；push／手动档只查一次，行为与改造前一致。
+      - name: 轮询上游并更新子模块
+        id: poll
+        env:
+          WINDOW: ${{ github.event_name == 'schedule' && '90' || '0' }}
+          INTERVAL: '300'
+        run: bash tools/poll-upstream.sh .
 
       - name: 检查是否有更改
         id: check
