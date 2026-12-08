@@ -1779,7 +1779,12 @@ fn wrap_math(body: &str) -> String {
     }
 
     fn needs_wrap(s: &str) -> bool {
-        s.chars().any(|c| matches!(c, '_' | '*' | '[' | ']' | '`' | '~' | '|' | '<' | '>' | '\\'))
+        s.chars().any(|c| {
+            matches!(
+                c,
+                '_' | '*' | '[' | ']' | '`' | '~' | '|' | '<' | '>' | '\\'
+            )
+        })
     }
 
     // （开标记长度、闭标记、是否 display）。
