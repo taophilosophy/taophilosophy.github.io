@@ -12,6 +12,11 @@
 #
 # 判定：先 `git ls-remote` 比上游头（廉价），只有真的不同才 `submodule update`；
 # 更新后仍以 `git diff --quiet` 为准，避免竞态下的假阳性。
+#
+# 子模块一律留在 `main` 分支（2026-12-09 用户要求，避免游离 HEAD）：
+# `submodule update --remote` 默认让子模块进 detached HEAD，所以更新后逐个 checkout main
+# 并快进到 origin/main。子模块本地分支若领先远端（有未推送提交）则不硬动，只告警——
+# 免得把并行会话的在途工作切走。
 
 set -uo pipefail
 
@@ -23,6 +28,20 @@ DOCS_URL="${DOCS_URL:-https://github.com/taophilosophy/SEP-CN.git}"
 THEME_URL="${THEME_URL:-https://github.com/taophilosophy/zola-sep}"
 
 cd "$ROOT" || { echo "changed=false" >&2; exit 2; }
+
+# 子模块更新后回到 main 并快进；本地领先则保持原样并告警。
+pin_to_main() {
+    local path="$1"
+    git -C "$path" rev-parse --git-dir >/dev/null 2>&1 || return 0
+    git -C "$path" show-ref --verify --quiet refs/heads/main || return 0
+    # 先 checkout 才能拿 main 与 origin/main 比；此时工作区干净（刚 submodule update）。
+    git -C "$path" checkout --quiet main >&2 2>&1 || return 0
+    if [ -n "$(git -C "$path" log --oneline origin/main..main 2>/dev/null)" ]; then
+        echo "警告：$path 的本地 main 领先 origin/main，保持现状不快进" >&2
+        return 0
+    fi
+    git -C "$path" merge --ff-only --quiet origin/main >&2 2>&1 || true
+}
 
 deadline=$(( $(date +%s) + WINDOW * 60 ))
 
@@ -37,9 +56,13 @@ while :; do
         echo "上游指针变化：docs ${cur_docs:0:7} -> ${up_docs:0:7}；themes ${cur_theme:0:7} -> ${up_theme:0:7}"
         if ! git submodule update --init --remote docs themes/zola-sep >&2; then
             echo "submodule update 失败（下一拍重试）" >&2
-        elif ! git diff --quiet; then
-            echo "changed=true"
-            exit 0
+        else
+            pin_to_main docs
+            pin_to_main themes/zola-sep
+            if ! git diff --quiet; then
+                echo "changed=true"
+                exit 0
+            fi
         fi
     fi
 
