@@ -23,9 +23,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: pages
@@ -33,6 +31,8 @@ concurrency:
 
 jobs:
   sync:
+    permissions:
+      contents: write
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.sync_docs }}
     runs-on: ubuntu-latest
     outputs:
@@ -82,6 +82,8 @@ jobs:
   build:
     needs: sync
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 60
     if: >-
       ${{
@@ -118,10 +120,13 @@ jobs:
       - name: 安装 Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: latest
+          bun-version: 1.4.4
 
       - name: 安装依赖（Bun）
         run: bun install --frozen-lockfile
+
+      - name: 构建器测试（路径边界／数学契约）
+        run: bun run test:builder
 
       - name: 构建（Bun 编排）
         run: bun run build
@@ -145,6 +150,11 @@ jobs:
           test -f public/index.html
           test -f public/en/index.html
           test -f public/pagefind/pagefind.js
+          test -f public/nav/zh.html
+          test -f public/nav/en.html
+          test -f public/metrics.json
+          grep -q "sep-nav" public/nav/zh.html
+          grep -q "<em>insolubilia</em>" public/en/s/sophismata/index.html
           echo "html=$(find public -name '*.html' | wc -l)"
           du -sh public
 
@@ -156,6 +166,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

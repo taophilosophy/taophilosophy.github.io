@@ -9,16 +9,22 @@
   },
   "description": "构建壳：docs/ 为 SEP-CN 子模块；Zola + Rust 构建器 + Pagefind",
   "scripts": {
-    "build:content": "cargo run --release --manifest-path builder/Cargo.toml -- --docs docs --out content --static static",
+    "build:content": "cargo run --locked --release --manifest-path builder/Cargo.toml -- --docs docs --out content --static static",
     "build:site": "zola build --minify",
     "build:search": "pagefind --site public",
-    "build": "bun run build:content && bun run build:site && bun run build:search",
+    "build:nav": "bun tools/nav-fragment.mjs",
+    "build:metrics": "bun tools/metrics.mjs",
+    "build": "bun run build:content && bun run build:site && bun run build:search && bun run build:nav && bun run build:metrics",
     "serve": "zola serve",
-    "check": "bun run check:zola && bun run check:links",
+    "check": "python3 themes/zola-sep/scripts/check-site.py sep-site.toml && bun run check:zola && bun run check:links",
     "check:zola": "zola check --skip-external-links",
-    "check:links": "python3 tools/linkcheck.py public"
+    "check:links": "python3 tools/linkcheck.py public",
+    "test:builder": "cargo test --locked --manifest-path builder/Cargo.toml",
+    "test:quality": "playwright test --config tests/quality/playwright.config.mjs"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
     "pagefind": "1.6.0"
   }
 }

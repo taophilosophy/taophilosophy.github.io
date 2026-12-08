@@ -40,3 +40,8 @@ description = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目�
 [languages.en]
 title = "Stanford Encyclopedia of Philosophy — English Source"
 description = "English source text mirrored for the SEP-CN translation project."
+
+# 主题层：meta CSP 与侧栏全树片段（构建后由 tools/nav-fragment.mjs 生成）。
+[extra.sep]
+csp = true
+sidebar_source = "nav"

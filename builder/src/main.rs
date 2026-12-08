@@ -119,33 +119,118 @@ fn main() {
     }
 }
 
+fn read_text_checked(path: &Path, label: &str) -> Result<String, String> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| format!("{label}: 读取 {} 元数据失败: {e}", path.display()))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!("{label}: {} 是符号链接，拒绝读取", path.display()));
+    }
+    if !meta.is_file() {
+        return Err(format!("{label}: {} 不是普通文件", path.display()));
+    }
+    fs::read_to_string(path).map_err(|e| format!("{label}: 读 {} 失败: {e}", path.display()))
+}
+
+fn dir_if_present(path: &Path, label: &str) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("{label}: {} 是符号链接，拒绝处理", path.display()));
+            }
+            if !meta.is_dir() {
+                return Err(format!("{label}: {} 不是目录", path.display()));
+            }
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{label}: 读取 {} 元数据失败: {e}", path.display())),
+    }
+}
+
+fn canonical_dir(path: &Path, label: &str) -> Result<PathBuf, String> {
+    let abs =
+        fs::canonicalize(path).map_err(|e| format!("{label}: 无法解析 {}: {e}", path.display()))?;
+    if !abs.is_dir() {
+        return Err(format!("{label}: {} 不是目录", abs.display()));
+    }
+    Ok(abs)
+}
+
+/// 输出目录必须是显式命名、不含 `..`、且与 docs 无包含关系。
+/// 这样 `--out .`、`--out ..`、`--out docs/content` 都不会删掉源码或仓库根。
+fn guarded_output(docs: &Path, path: &Path, label: &str) -> Result<PathBuf, String> {
+    if path.as_os_str().is_empty() {
+        return Err(format!("{label}: 输出路径不能为空"));
+    }
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(format!(
+            "{label}: 输出路径不允许包含 ..: {}",
+            path.display()
+        ));
+    }
+    let Some(name) = path.file_name() else {
+        return Err(format!("{label}: 输出路径缺少目录名: {}", path.display()));
+    };
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("{label}: 创建父目录 {} 失败: {e}", parent.display()))?;
+    let parent_abs = fs::canonicalize(parent)
+        .map_err(|e| format!("{label}: 无法解析父目录 {}: {e}", parent.display()))?;
+    let abs = parent_abs.join(name);
+    if abs == docs || abs.starts_with(docs) || docs.starts_with(&abs) {
+        return Err(format!(
+            "{label}: 输出路径不能与 docs 重叠: {} / {}",
+            abs.display(),
+            docs.display()
+        ));
+    }
+    if abs.parent().is_none() {
+        return Err(format!(
+            "{label}: 输出路径不能是文件系统根: {}",
+            abs.display()
+        ));
+    }
+    Ok(abs)
+}
+
 fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
-    if !docs.join("zh").is_dir() || !docs.join("en").is_dir() {
+    let docs = canonical_dir(docs, "docs")?;
+    if !dir_if_present(&docs.join("zh"), "docs/zh")?
+        || !dir_if_present(&docs.join("en"), "docs/en")?
+    {
         return Err(format!("{} 下找不到 zh/ 或 en/", docs.display()));
     }
+    let out = guarded_output(&docs, out, "out")?;
+    let static_dir = guarded_output(&docs, static_dir, "static")?;
+    if out == static_dir {
+        return Err("out 与 static 不能是同一目录".to_string());
+    }
     if out.exists() {
-        fs::remove_dir_all(out).map_err(|e| format!("清理 {} 失败: {e}", out.display()))?;
+        fs::remove_dir_all(&out).map_err(|e| format!("清理 {} 失败: {e}", out.display()))?;
     }
     if static_dir.exists() {
-        fs::remove_dir_all(static_dir)
+        fs::remove_dir_all(&static_dir)
             .map_err(|e| format!("清理 {} 失败: {e}", static_dir.display()))?;
     }
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
 
-    let versions = load_versions(docs)?;
-    let summary = load_summary(&docs.join("zh").join("SUMMARY.md"));
-    let git_times = load_git_times(docs);
+    let versions = load_versions(&docs)?;
+    let summary = load_summary(&docs.join("zh").join("SUMMARY.md"))?;
+    let git_times = load_git_times(&docs);
 
-    write_homepage(docs, out, "zh", &git_times)?;
-    write_homepage(docs, out, "en", &git_times)?;
+    write_homepage(&docs, &out, "zh", &git_times)?;
+    write_homepage(&docs, &out, "en", &git_times)?;
 
     let mut stats = Stats::default();
     let mut dirs: BTreeSet<(String, String)> = BTreeSet::new();
     let mut index_dirs: BTreeSet<(String, String)> = BTreeSet::new();
 
     stage_lang(
-        docs,
-        out,
+        &docs,
+        &out,
         "zh",
         &summary,
         &versions,
@@ -155,8 +240,8 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
         &mut stats,
     )?;
     stage_lang(
-        docs,
-        out,
+        &docs,
+        &out,
         "en",
         &summary,
         &versions,
@@ -166,10 +251,10 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
         &mut stats,
     )?;
 
-    write_sections(out, &dirs, &index_dirs, &summary)?;
+    write_sections(&out, &dirs, &index_dirs, &summary)?;
     stats.sections = dirs.len() + 2;
 
-    copy_assets(docs, static_dir)?;
+    copy_assets(&docs, &static_dir)?;
 
     println!("pages={}", stats.pages);
     println!("sections={}", stats.sections);
@@ -186,7 +271,7 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
 
 fn load_versions(docs: &Path) -> Result<HashMap<String, Version>, String> {
     let path = docs.join("baseline").join("entries.json");
-    let raw = fs::read_to_string(&path).map_err(|e| format!("读 {} 失败: {e}", path.display()))?;
+    let raw = read_text_checked(&path, "entries.json")?;
     let root: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let entries = root
         .get("entries")
@@ -240,19 +325,16 @@ struct Summary {
     group_title: HashMap<String, String>,
 }
 
-fn load_summary(path: &Path) -> Summary {
+fn load_summary(path: &Path) -> Result<Summary, String> {
     let mut out = Summary {
         weight: HashMap::new(),
         title: HashMap::new(),
         group_title: HashMap::new(),
     };
     if !path.exists() {
-        return out;
+        return Ok(out);
     }
-    let text = match fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(_) => return out,
-    };
+    let text = read_text_checked(path, "SUMMARY")?;
     let mut counter: u64 = 0;
     let mut group = String::new();
     for line in text.lines() {
@@ -281,7 +363,7 @@ fn load_summary(path: &Path) -> Summary {
                 .or_insert_with(|| group.clone());
         }
     }
-    out
+    Ok(out)
 }
 
 /// 解析 `* [title](href)`；`* \*...`（别名/占位母行）返回 None。
@@ -428,7 +510,7 @@ fn write_homepage(
             "en/README.md".to_string(),
         )
     };
-    let raw = fs::read_to_string(&src).map_err(|e| e.to_string())?;
+    let raw = read_text_checked(&src, &full_rel)?;
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     let (_, body) = split_front_matter(raw);
     // 标题必须在 transform 之前取：transform 会给标题加显式 {#锚点}，
@@ -538,6 +620,9 @@ fn walk_dir(
     for entry in entries {
         let path = entry.path();
         let ft = entry.file_type().map_err(|e| e.to_string())?;
+        if ft.is_symlink() {
+            return Err(format!("{} 是符号链接，拒绝处理", path.display()));
+        }
         if ft.is_dir() {
             let name = entry.file_name().to_string_lossy().to_string();
             if name == "assets" {
@@ -578,7 +663,7 @@ fn walk_dir(
             dirs.insert((dir_rel.clone(), lang.to_string()));
         }
 
-        let raw = fs::read_to_string(&path).map_err(|e| format!("{full_rel}: {e}"))?;
+        let raw = read_text_checked(&path, &full_rel)?;
         let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
         stats.bytes_in += raw.len() as u64;
         let (fm_title, body) = split_front_matter(raw);
@@ -735,16 +820,49 @@ fn write_sections(
     Ok(())
 }
 
-fn copy_assets(docs: &Path, static_dir: &Path) -> Result<(), String> {
-    // 站点自有静态物：favicon、logo（MathJax 在主题仓）
+const PUBLIC_ALLOWLIST: &[&str] = &["favicon.ico", "logo.svg", "og-cover.png"];
+
+fn copy_public(docs: &Path, static_dir: &Path) -> Result<(), String> {
     let public = docs.join("public");
-    if public.is_dir() {
-        fs::create_dir_all(static_dir).map_err(|e| e.to_string())?;
-        copy_dir(&public, static_dir)?;
+    if !dir_if_present(&public, "docs/public")? {
+        return Ok(());
     }
+    fs::create_dir_all(static_dir).map_err(|e| e.to_string())?;
+    let mut entries: Vec<_> = fs::read_dir(&public)
+        .map_err(|e| format!("读 {} 失败: {e}", public.display()))?
+        .filter_map(|e| e.ok())
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let ft = entry.file_type().map_err(|e| e.to_string())?;
+        if ft.is_symlink() {
+            return Err(format!("{} 是符号链接，拒绝处理", path.display()));
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !PUBLIC_ALLOWLIST.contains(&name.as_str()) {
+            return Err(format!(
+                "docs/public/{name} 不在允许清单（{}）内；站点静态命名空间只允许站点图标与分享图",
+                PUBLIC_ALLOWLIST.join(", ")
+            ));
+        }
+        if !ft.is_file() {
+            return Err(format!("docs/public/{name} 不是普通文件"));
+        }
+        let dest = static_dir.join(&name);
+        if fs::hard_link(&path, &dest).is_err() {
+            fs::copy(&path, &dest).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_assets(docs: &Path, static_dir: &Path) -> Result<(), String> {
+    // 站点自有静态物只允许白名单，避免书稿仓覆盖主题的 js/css/fonts/mathjax。
+    copy_public(docs, static_dir)?;
     // 共享图片：仓库根 assets → /assets/...
     let shared = docs.join("assets");
-    if shared.is_dir() {
+    if dir_if_present(&shared, "docs/assets")? {
         let dst = static_dir.join("assets");
         fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
         copy_dir(&shared, &dst)?;
@@ -752,7 +870,7 @@ fn copy_assets(docs: &Path, static_dir: &Path) -> Result<(), String> {
     // 词条图片：zh → /assets/...，en → /en/assets/...
     for lang in ["zh", "en"] {
         let src = docs.join(lang).join("assets");
-        if src.is_dir() {
+        if dir_if_present(&src, &format!("docs/{lang}/assets"))? {
             let dst = if lang == "zh" {
                 static_dir.join("assets")
             } else {
@@ -774,7 +892,11 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
     for entry in entries {
         let s = entry.path();
         let d = dst.join(entry.file_name());
-        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+        let ft = entry.file_type().map_err(|e| e.to_string())?;
+        if ft.is_symlink() {
+            return Err(format!("{} 是符号链接，拒绝处理", s.display()));
+        }
+        if ft.is_dir() {
             fs::create_dir_all(&d).map_err(|e| e.to_string())?;
             copy_dir(&s, &d)?;
         } else {
@@ -1272,9 +1394,11 @@ mod math_mode_tests {
     #[test]
     fn wrap_math_handles_inline_display_and_escapes() {
         let out = wrap_math("球体 $x^{2}$ 与 $$\\frac{1}{2}$$ 及 $x_{1}$ 与 $a < b$");
-        // 不含 Markdown 敏感字符的公式原样保留。
+        // 不含 Markdown 敏感字符的 $ 公式原样保留，交给 MathJax 的 $ 兜底。
         assert!(out.contains("$x^{2}$"), "{out}");
-        assert!(out.contains("$$\\frac{1}{2}$$"), "{out}");
+        // 含反斜杠的 $$ 公式实体化后包裹，Markdown 不再吞 TeX 命令。
+        assert!(out.contains("sep-math sep-math-display"), "{out}");
+        assert!(out.contains("&#92;frac{1}{2}"), "{out}");
         // 含 `_`／`<` 的公式实体化后包裹，Markdown 不再拆强调。
         assert!(
             out.contains("<span class=\"sep-math\">$x&#95;{1}$</span>"),
@@ -1619,18 +1743,16 @@ fn replace_unicode_macros(s: &str) -> String {
     out
 }
 
-/// 把数学区包进 raw HTML 容器：pulldown-cmark 会把公式里的 `_`、`*`、`[`
-/// 当强调或链接，破坏 MathJax 的输入。公式内的 Markdown 敏感字符转成数字
-/// 实体（浏览器解码后 MathJax 读到原字符），只包裹含敏感字符的公式；
+/// 把需要隔离的数学区包进 raw HTML 容器：pulldown-cmark 会把公式里的
+/// `_`、`*`、`[`、`\` 当强调、链接或转义，破坏 MathJax 的输入。公式内的
+/// Markdown 敏感字符与反斜杠转成数字实体（浏览器解码后 MathJax 读到原字符）。
+/// `\(...\)` / `\[...\]` 明确是 TeX 定界符，总是包装；`$...$` / `$$...$$`
+/// 有货币歧义，只在含敏感字符时包装，其余留给运行期的 `$` 兜底。
+/// 链接文字里的转义方括号（`[text \[x\]](url)`）不是公式，必须原样跳过；
 /// fenced code 与行内代码不碰。
 fn wrap_math(body: &str) -> String {
     if !body.contains('$') && !body.contains("\\(") && !body.contains("\\[") {
         return body.to_string();
-    }
-
-    fn needs_wrap(s: &str) -> bool {
-        s.chars()
-            .any(|c| matches!(c, '_' | '*' | '[' | ']' | '`' | '~' | '|' | '<' | '>'))
     }
 
     fn escape_math(s: &str) -> String {
@@ -1640,6 +1762,9 @@ fn wrap_math(body: &str) -> String {
                 '&' => out.push_str("&amp;"),
                 '<' => out.push_str("&lt;"),
                 '>' => out.push_str("&gt;"),
+                // 反斜杠必须实体化：Markdown 会把 \( \[ \\ 当转义吃掉，
+                // 浏览器解码后 MathJax 才能读到真正的 TeX 定界符/命令。
+                '\\' => out.push_str("&#92;"),
                 '_' => out.push_str("&#95;"),
                 '*' => out.push_str("&#42;"),
                 '[' => out.push_str("&#91;"),
@@ -1651,6 +1776,10 @@ fn wrap_math(body: &str) -> String {
             }
         }
         out
+    }
+
+    fn needs_wrap(s: &str) -> bool {
+        s.chars().any(|c| matches!(c, '_' | '*' | '[' | ']' | '`' | '~' | '|' | '<' | '>' | '\\'))
     }
 
     // （开标记长度、闭标记、是否 display）。
@@ -1726,7 +1855,16 @@ fn wrap_math(body: &str) -> String {
             if let Some(pos) = find_close(&rest[open_len..], close, display) {
                 let inner = &rest[open_len..open_len + pos];
                 let end = open_len + pos + close.len();
-                if needs_wrap(inner) {
+                // Markdown 链接文字常用 [text \[x\]](url)；闭合 \] / \) 后紧跟 ](
+                // 说明这是链接标签，不是公式。误包会吞掉链接文字里的 Markdown 强调。
+                let link_label = matches!(close, "\\]" | "\\)") && rest[end..].starts_with("](");
+                // \(...\) 与 \[...\] 是明确的 TeX 定界符，必须包装并实体化；
+                // $...$ / $$...$$ 有货币歧义，只在含 Markdown 敏感字符时包装，
+                // 其余交给运行期的 $ 兜底处理。
+                let must_wrap = matches!(close, "\\]" | "\\)") || needs_wrap(inner);
+                if link_label || !must_wrap {
+                    out.push_str(&rest[..end]);
+                } else {
                     let cls = if display {
                         "sep-math sep-math-display"
                     } else {
@@ -1735,12 +1873,10 @@ fn wrap_math(body: &str) -> String {
                     out.push_str("<span class=\"");
                     out.push_str(cls);
                     out.push_str("\">");
-                    out.push_str(&rest[..open_len]);
+                    out.push_str(&escape_math(&rest[..open_len]));
                     out.push_str(&escape_math(inner));
-                    out.push_str(close);
+                    out.push_str(&escape_math(close));
                     out.push_str("</span>");
-                } else {
-                    out.push_str(&rest[..end]);
                 }
                 i += end;
                 at_line_start = false;
@@ -2243,5 +2379,35 @@ fn normalize(path: &Path) -> Option<String> {
         None
     } else {
         Some(parts.join("/"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap_math;
+
+    #[test]
+    fn marks_math_that_needs_isolation() {
+        assert!(wrap_math("\\(x + y\\)").contains("class=\"sep-math\""));
+        assert!(wrap_math("\\[x_1\\]").contains("sep-math sep-math-display"));
+        assert!(wrap_math("$x_1$").contains("class=\"sep-math\""));
+        assert_eq!(wrap_math("$x$"), "$x$");
+        let out = wrap_math("\\(x\\)");
+        assert!(out.contains("&#92;("), "{out}");
+        assert!(out.contains("&#92;)"), "{out}");
+    }
+
+    #[test]
+    fn leaves_escaped_brackets_in_link_labels_alone() {
+        let src = "[insolubles \\[= *insolubilia*\\]](../i/insolubles.md)";
+        let out = wrap_math(src);
+        assert!(!out.contains("sep-math"));
+        assert!(out.contains("\\[= *insolubilia*\\]"));
+    }
+
+    #[test]
+    fn leaves_code_alone() {
+        let src = "`\\(x_1\\)`";
+        assert_eq!(wrap_math(src), src);
     }
 }
