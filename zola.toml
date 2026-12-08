@@ -13,6 +13,8 @@ generate_sitemap = true
 generate_robots_txt = true
 
 skip_content_templating = ["**/*.md"]
+# TOC JSON 是构建期数据，只给 load_data 读；不作为页面资产发布。
+ignored_content = ["toc.*.json"]
 
 [markdown]
 bottom_footnotes = true
@@ -41,7 +43,8 @@ description = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目�
 title = "Stanford Encyclopedia of Philosophy — English Source"
 description = "English source text mirrored for the SEP-CN translation project."
 
-# 主题层：meta CSP 与侧栏全树片段（构建后由 tools/nav-fragment.mjs 生成）。
+# 主题层：meta CSP 与逐卷目录（构建器直出，见 specs/079）。
 [extra.sep]
 csp = true
-sidebar_source = "nav"
+nav_mode = "data"
+toc_per_doc = true

@@ -1,52 +1,26 @@
 name: quality
 
+# 浏览器级质量测试（CSP／MathJax／搜索／导航屏／布局／axe／零外联）。
+#
+# 2026-12-09 状态：暂停执行。原实现依赖 Bun + Playwright（tests/quality/*.mjs），
+# 与 specs/079 的「零 Node/Bun」契约冲突；按契约须改为 Rust WebDriver
+# （fantoccini）+ axe-core 注入，属独立迁移任务。在迁移完成前本工作流不运行，
+# 以免在无 package.json 的仓库里必然失败；构建与结构门禁由 ci.yml 与
+# deploy.yml 覆盖。
+#
+# 恢复条件：`zola-sep-qa` crate 落地并通过三宽×两主题×两语言矩阵。
+
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  quality:
+  pending:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
-      - name: 检出代码
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: 检出主题子模块
-        run: git submodule update --init --depth 1 themes/zola-sep
-
-      - name: 安装 Zola 0.23.6
-        uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2
-        with:
-          tool: zola@0.23.6
-
-      - name: 安装 Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-
-      - name: 安装 Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.4
-
-      - name: 安装依赖（Bun）
-        run: bun install --frozen-lockfile
-
-      - name: 安装 Chromium
-        run: ./node_modules/.bin/playwright install --with-deps chromium
-
-      - name: 构建主题 demo（本地 base_url）
-        run: cd themes/zola-sep && zola build --base-url http://127.0.0.1:4173/
-
-      - name: 生成 Pagefind 索引
-        run: ./node_modules/.bin/pagefind --site themes/zola-sep/public
-
-      - name: 浏览器质量测试（CSP／MathJax／搜索／导航屏／布局／axe／零外联）
-        run: bun run test:quality
-
-      - name: 构建器测试（路径边界／数学契约）
-        run: bun run test:builder
+      - name: 说明
+        run: |
+          echo "浏览器 QA 待迁移到 Rust WebDriver（specs/079 contracts/no-node.md §4）。"
+          echo "迁移完成前不运行 Bun/Playwright 链。"

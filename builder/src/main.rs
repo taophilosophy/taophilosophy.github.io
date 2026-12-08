@@ -20,6 +20,9 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+mod toc;
+mod toc_build;
+
 #[derive(Deserialize)]
 struct Entry {
     #[serde(default)]
@@ -253,6 +256,9 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
 
     write_sections(&out, &dirs, &index_dirs, &summary)?;
     stats.sections = dirs.len() + 2;
+
+    // 逐卷目录：SUMMARY 顺序 + 分类目录（mu-lu-s）。替代运行期抽取 HTML 片段。
+    write_toc_files(&docs, &out, &static_dir)?;
 
     copy_assets(&docs, &static_dir)?;
 
@@ -792,6 +798,38 @@ fn walk_dir(
         stats.sub += counts.sub;
         stats.ids += counts.ids;
     }
+    Ok(())
+}
+
+/// 生成逐卷 TOC（SUMMARY 顺序与分类目录两套）。
+///
+/// 输入是刚写出的 content/，所以页面集合与产物一致；未列入任一目录的页面
+/// 由 toc.rs 收进卷末「未列入目录的页面」分组，不会从侧栏消失。
+fn write_toc_files(docs: &Path, out: &Path, _static_dir: &Path) -> Result<(), String> {
+    let summary_path = docs.join("zh").join("SUMMARY.md");
+    let summary_markdown = read_text_checked(&summary_path, "SUMMARY").ok();
+    let catalog_path = docs.join("zh").join("mu-lu-s.md");
+    let catalog_markdown = read_text_checked(&catalog_path, "mu-lu-s").unwrap_or_default();
+    let aliases = toc::AliasIndex::from_catalog(&docs.join("baseline").join("catalog.json"))?;
+
+    let zh = toc_build::collect_pages(out, "zh")?;
+    toc_build::write_all(
+        out,
+        "zh",
+        &zh,
+        summary_markdown.as_deref(),
+        &catalog_markdown,
+        &aliases,
+    )?;
+    let en = toc_build::collect_pages(out, "en")?;
+    toc_build::write_all(
+        out,
+        "en",
+        &en,
+        summary_markdown.as_deref(),
+        &catalog_markdown,
+        &aliases,
+    )?;
     Ok(())
 }
 
