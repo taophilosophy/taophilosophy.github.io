@@ -148,6 +148,19 @@ jobs:
       - name: 构建器测试（路径边界／数学契约／目录生成）
         run: cargo test --locked --manifest-path builder/Cargo.toml
 
+      - name: 安装 Pagefind（独立二进制 + SHA-256 校验）
+        run: |
+          set -euo pipefail
+          version="1.6.0"
+          asset="pagefind_extended-v${version}-x86_64-unknown-linux-musl.tar.gz"
+          base="https://github.com/Pagefind/pagefind/releases/download/v${version}"
+          curl -fsSL -o "${asset}" "${base}/${asset}"
+          curl -fsSL -o "${asset}.sha256" "${base}/${asset}.sha256"
+          sha256sum -c "${asset}.sha256"
+          tar -xzf "${asset}" -C "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/pagefind_extended" /usr/local/bin/pagefind
+          pagefind --version
+
       - name: 构建（Rust 构建器 → Zola → Pagefind → 预算）
         run: |
           cargo run --locked --release --manifest-path builder/Cargo.toml -- \
