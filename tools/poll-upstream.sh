@@ -29,17 +29,26 @@ THEME_URL="${THEME_URL:-https://github.com/taophilosophy/zola-sep}"
 
 cd "$ROOT" || { echo "changed=false" >&2; exit 2; }
 
-# 子模块更新后回到 main 并快进；本地领先则保持原样并告警。
+# 子模块更新后回到 main 并快进到 origin/main；本地 main 有未推送提交则只告警、不快进。
+#
+# 注意：`submodule update --remote` 会把子模块检出到目标提交（detached），此时本地
+# `main` 分支的跟踪信息可能尚未更新，直接比 `origin/main..main` 会误报“领先”。
+# 所以先 fetch origin，再用 `merge-base --is-ancestor` 判本地 main 是否真含远端没有的提交。
 pin_to_main() {
     local path="$1"
     git -C "$path" rev-parse --git-dir >/dev/null 2>&1 || return 0
     git -C "$path" show-ref --verify --quiet refs/heads/main || return 0
-    # 先 checkout 才能拿 main 与 origin/main 比；此时工作区干净（刚 submodule update）。
-    git -C "$path" checkout --quiet main >&2 2>&1 || return 0
-    if [ -n "$(git -C "$path" log --oneline origin/main..main 2>/dev/null)" ]; then
-        echo "警告：$path 的本地 main 领先 origin/main，保持现状不快进" >&2
+    git -C "$path" fetch --quiet origin main >&2 2>&1 || true
+    if ! git -C "$path" show-ref --verify --quiet refs/remotes/origin/main; then
         return 0
     fi
+    # 本地 main 是否含 origin/main 没有的提交（真领先）？
+    if ! git -C "$path" merge-base --is-ancestor main origin/main 2>/dev/null; then
+        echo "警告：$path 的本地 main 有未推送提交，保持现状不快进" >&2
+        git -C "$path" checkout --quiet main >&2 2>&1 || true
+        return 0
+    fi
+    git -C "$path" checkout --quiet main >&2 2>&1 || return 0
     git -C "$path" merge --ff-only --quiet origin/main >&2 2>&1 || true
 }
 
