@@ -24,7 +24,9 @@ await mkdir(outDir, { recursive: true });
 for (const [lang, source] of sources) {
   if (!insidePublic(source)) throw new Error(`源文件不在 public 内: ${source}`);
   const html = await readFile(source, "utf8");
-  const match = html.match(/<nav class="sep-sidebar-nav"[\s\S]*?<\/nav>/);
+  const match = html.match(
+    /<nav\b[^>]*class=(?:"sep-sidebar-nav"|'sep-sidebar-nav'|sep-sidebar-nav)[^>]*>[\s\S]*?<\/nav>/,
+  );
   if (!match) throw new Error(`${source} 里找不到 sep-sidebar-nav`);
   if (!match[0].includes("sep-nav")) throw new Error(`${source} 的侧栏片段不完整`);
   const fragment = `<!doctype html>

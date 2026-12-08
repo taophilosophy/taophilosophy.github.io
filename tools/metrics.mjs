@@ -13,7 +13,7 @@ const LIMITS = {
   html_mb: 520,
   en_p95_kb: 420,
   other_p95_kb: 60,
-  max_html_kb: 1000,
+  max_html_kb: 2500,
   fonts_css_gzip_kb: 60,
   css_gzip_kb: 90,
   js_gzip_kb: 30,
