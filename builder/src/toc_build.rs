@@ -159,6 +159,7 @@ pub fn write_all(
         write_toc(out, &format!("toc.doc.{volume}.{lang}.json"), &summary_toc)?;
         report_total.missing_pages += report.missing_pages;
         report_total.aliases_resolved += report.aliases_resolved;
+        report_total.aliases_ambiguous += report.aliases_ambiguous;
         report_total.aliases_unresolved += report.aliases_unresolved;
         report_total.extra_pages += report.extra_pages;
 
@@ -185,9 +186,10 @@ pub fn write_all(
         write_toc(out, &format!("toc.{lang}.json"), &global)?;
     }
     println!(
-        "toc.lang={lang} volumes={} aliases_resolved={} aliases_unresolved={} missing={} extra={}",
+        "toc.lang={lang} volumes={} aliases_found={} aliases_ambiguous={} aliases_unresolved={} missing={} extra={}",
         volumes.len(),
         report_total.aliases_resolved,
+        report_total.aliases_ambiguous,
         report_total.aliases_unresolved,
         report_total.missing_pages,
         report_total.extra_pages

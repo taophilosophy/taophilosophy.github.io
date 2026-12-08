@@ -83,23 +83,36 @@ pub struct CatalogOutline {
 /// 别名解析器：`see` 文本 → 目标页面。
 ///
 /// 只用权威来源 `baseline/catalog.json` 的 `alias_rows`：`href_text` 是 SEP
-/// 索引名（如 `agency: shared`），`slug` 是目标词条。不做模糊猜测。
+/// 索引名（如 `agency: shared`），`slug` 是目标词条。
+///
+/// 两级索引，与 1.1 阶段（`tools/check_summary.py`）口径一致：
+/// - `by_text`：`href_text` 归一化后精确匹配；
+/// - `by_title`：标题归一化后匹配，同题多命中记为歧义（1.1 要求人工裁定）。
+/// 不做相似度打分、不做“后缀包含”之类的模糊匹配。
 pub struct AliasIndex {
     by_text: BTreeMap<String, String>,
+    by_title: BTreeMap<String, Hits>,
 }
 
 impl AliasIndex {
     pub fn from_catalog(path: &Path) -> Result<Self, String> {
         let mut by_text = BTreeMap::new();
+        let mut by_title: BTreeMap<String, Hits> = BTreeMap::new();
         if !path.is_file() {
-            return Ok(Self { by_text });
+            return Ok(Self {
+                by_text,
+                by_title,
+            });
         }
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("读 {} 失败: {e}", path.display()))?;
         let value: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| format!("解析 catalog 失败: {e}"))?;
         let Some(rows) = value.get("alias_rows").and_then(|r| r.as_array()) else {
-            return Ok(Self { by_text });
+            return Ok(Self {
+                by_text,
+                by_title,
+            });
         };
         for row in rows {
             let (Some(href), Some(slug)) = (
@@ -109,8 +122,21 @@ impl AliasIndex {
                 continue;
             };
             by_text.insert(normalize_lookup(href), slug.to_string());
+            let key = normalize_title(href);
+            if key.is_empty() {
+                continue;
+            }
+            match by_title.get(&key) {
+                Some(Hits::One(existing)) if existing == slug => {}
+                Some(_) => {
+                    by_title.insert(key, Hits::Many);
+                }
+                None => {
+                    by_title.insert(key, Hits::One(slug.to_string()));
+                }
+            }
         }
-        Ok(Self { by_text })
+        Ok(Self { by_text, by_title })
     }
 
     /// 索引条目数（诊断用）。
@@ -120,51 +146,74 @@ impl AliasIndex {
 
     /// 解析 `see` 文本：可能有多目标（`；`/`;`/`、` 分隔），全部命中才算成功。
     ///
-    /// 匹配顺序（从严到宽，全部是确定性规则，不做模糊打分）：
-    /// 1. `alias_rows.href_text` 完全相等（SEP 索引名，权威）；
-    /// 2. 倒装/所有格/冠词归一化后相等（`Shared Agency` ↔ `agency: shared`）；
-    /// 3. 归一化后“以索引名结尾”且唯一（`The Definition of Art` → `definition of art`）。
-    /// 多条命中或零命中都返回 None——宁可留纯文本，也不猜错目标。
-    pub fn resolve(&self, see: &str) -> Option<Vec<String>> {
+    /// 只用 1.1 阶段已有的权威口径，不做相似度或模糊打分：
+    /// 1. `alias_rows.href_text` 归一化后相等（SEP 索引名，权威）；
+    /// 2. 标题归一化（去非字母数字、去撇号）后在 `alias_rows` 中**唯一**命中。
+    ///    同题多命中（如多个 `*-political` 子词条同题）判为歧义，按 1.1 规则
+    ///    必须人工裁定，本函数返回 `Ambiguous`，不猜。
+    /// 零命中返回 `Unresolved`——保留纯文本，不产生死链。
+    pub fn resolve(&self, see: &str) -> Resolution {
         let parts: Vec<&str> = see
             .split(['；', ';', '、'])
             .map(str::trim)
             .filter(|p| !p.is_empty())
             .collect();
         if parts.is_empty() {
-            return None;
+            return Resolution::Unresolved;
         }
         let mut slugs = Vec::with_capacity(parts.len());
         for part in parts {
-            slugs.push(self.resolve_one(part)?);
+            match self.resolve_one(part) {
+                PartResolution::Found(slug) => slugs.push(slug),
+                PartResolution::Ambiguous => return Resolution::Ambiguous,
+                PartResolution::Unresolved => return Resolution::Unresolved,
+            }
         }
-        Some(slugs)
+        Resolution::Found(slugs)
     }
 
-    fn resolve_one(&self, part: &str) -> Option<String> {
+    /// 只做“能否找到”判定，供归属判定使用（不区分歧义）。
+    fn found(&self, see: &str) -> Option<Vec<String>> {
+        match self.resolve(see) {
+            Resolution::Found(slugs) => Some(slugs),
+            _ => None,
+        }
+    }
+
+    fn resolve_one(&self, part: &str) -> PartResolution {
         let key = normalize_lookup(part);
         if let Some(slug) = self.by_text.get(&key) {
-            return Some(slug.clone());
+            return PartResolution::Found(slug.clone());
         }
-        for candidate in normalize_variants(part) {
-            if let Some(slug) = self.by_text.get(&candidate) {
-                return Some(slug.clone());
-            }
+        // 1.1 口径：标题归一化后唯一命中；同题多命中即歧义，交人工。
+        match self.by_title.get(&normalize_title(part)) {
+            Some(Hits::One(slug)) => PartResolution::Found(slug.clone()),
+            Some(Hits::Many) => PartResolution::Ambiguous,
+            None => PartResolution::Unresolved,
         }
-        // 尾部后缀匹配：索引名常省略冠词或把中心词前置，允许“索引名是
-        // 查询串的后缀”，但必须唯一命中。
-        let mut found: Option<&String> = None;
-        for (index, slug) in &self.by_text {
-            if index.len() < 4 || !key.ends_with(index.as_str()) {
-                continue;
-            }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(slug);
-        }
-        found.cloned()
     }
+}
+
+/// 别名解析结果：区分“找不到”与“有多个候选需人工裁定”。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolution {
+    Found(Vec<String>),
+    Ambiguous,
+    Unresolved,
+}
+
+/// 单个目标的解析结果（`resolve` 逐段调用）。
+#[derive(Debug, Clone)]
+enum PartResolution {
+    Found(String),
+    Ambiguous,
+    Unresolved,
+}
+
+#[derive(Debug, Clone)]
+enum Hits {
+    One(String),
+    Many,
 }
 
 fn normalize_lookup(text: &str) -> String {
@@ -176,53 +225,14 @@ fn normalize_lookup(text: &str) -> String {
         .join(" ")
 }
 
-/// 生成查询串的确定性等价形式（倒装、所有格、冠词、括注）。
-///
-/// SEP 索引把「标题」写成倒装式（`agency: shared`、`aesthetic, concept of the`），
-/// 而 SUMMARY 的 `see` 写的是真实标题（`Shared Agency`）。这里只做可逆、
-/// 无歧义的改写，不做相似度打分。
-fn normalize_variants(text: &str) -> Vec<String> {
-    let base = normalize_lookup(text);
-    let mut out: Vec<String> = Vec::new();
-    let push = |value: String, out: &mut Vec<String>| {
-        if !value.is_empty() && !out.contains(&value) {
-            out.push(value);
-        }
-    };
-    push(base.clone(), &mut out);
-    // 去掉方括号括注（`Ibn Rushd [Averroes]`）
-    let mut unbracketed = String::new();
-    let mut depth = 0usize;
-    for ch in base.chars() {
-        match ch {
-            '[' => depth += 1,
-            ']' => depth = depth.saturating_sub(1),
-            c if depth == 0 => unbracketed.push(c),
-            _ => {}
-        }
-    }
-    let unbracketed = unbracketed.trim().to_string();
-    push(unbracketed.clone(), &mut out);
-    // 倒装：`x: y` → `y: x` / `y, x`；`x, y` → `y: x`
-    for separator in [':', ','] {
-        if let Some((head, tail)) = unbracketed.split_once(separator) {
-            let head = head.trim();
-            let tail = tail.trim();
-            push(format!("{tail}: {head}"), &mut out);
-            push(format!("{tail}, {head}"), &mut out);
-            push(format!("{tail} {head}"), &mut out);
-        }
-    }
-    // 所有格与冠词
-    let bare = unbracketed.replace("'s", "").replace("’s", "");
-    push(bare.clone(), &mut out);
-    for prefix in ["the ", "a ", "an "] {
-        if let Some(rest) = bare.strip_prefix(prefix) {
-            push(rest.to_string(), &mut out);
-        }
-    }
-    // 后缀切片：索引名常省略前缀（`sun, ancient theories of`）
-    out
+/// 1.1 阶段（`tools/check_summary.py`）的标题归一化：
+/// 小写、去撇号、去掉所有非字母数字。`art, definition of` → `artdefinitionof`。
+fn normalize_title(text: &str) -> String {
+    text.to_lowercase()
+        .replace(['’', '\''], "")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
 }
 
 /// SUMMARY 的一行解析结果。
@@ -369,6 +379,7 @@ pub fn build_summary_toc(
 
     let mut groups: Vec<Node> = Vec::new();
     let mut current: Option<Node> = None;
+    let mut current_group_letter: Option<String> = None;
     let mut listed: BTreeSet<String> = BTreeSet::new();
     let mut stack: Vec<(usize, Node)> = Vec::new();
 
@@ -378,6 +389,14 @@ pub fn build_summary_toc(
                 if let Some(group) = current.take() {
                     groups.push(group);
                 }
+                // 分组标题若是单个字母/数字（## A），它同时决定本组归属卷。
+                current_group_letter = title
+                    .trim()
+                    .chars()
+                    .next()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .map(|c| c.to_ascii_lowercase().to_string())
+                    .filter(|_| title.trim().chars().count() == 1);
                 current = Some(Node {
                     title,
                     ..Node::default()
@@ -413,14 +432,46 @@ pub fn build_summary_toc(
             }
             SummaryLine::Alias { label, see } => {
                 let indent = line.chars().take_while(|c| c.is_whitespace()).count();
-                // 别名目标不在本卷时整条跳过，且不计入未解析（它属于别卷）。
-                let Some(slugs) = aliases.resolve(&see) else {
-                    report.aliases_unresolved += 1;
-                    let node = Node { title: label, ..Node::default() };
-                    if let Some(group) = current.as_mut() {
-                        attach(&mut group.children, &mut stack, indent, node);
-                    }
+                // 归属按**目标卷**判定，不按所在分组字母：SUMMARY 会把
+                // 「偶然属性——见 essential vs. accidental properties」这类
+                // 交叉引用挂在 A 卷下，而目标在 E 卷。目标解析不出来时
+                // 退回分组字母（仅当分组确实是单个字母）。
+                let target_volume = match aliases.found(&see) {
+                    Some(slugs) => slugs.first().and_then(|s| page_volume(s)),
+                    None => None,
+                };
+                let belongs = match &target_volume {
+                    Some(volume) => volume == book,
+                    None => current_group_letter.as_deref() == Some(book),
+                };
+                if !belongs {
                     continue;
+                }
+                // 三种结果分别计数：找到 / 歧义（1.1 要求人工裁定）/ 未解析。
+                let slugs = match aliases.resolve(&see) {
+                    Resolution::Found(slugs) => slugs,
+                    Resolution::Ambiguous => {
+                        report.aliases_ambiguous += 1;
+                        let node = Node {
+                            title: label,
+                            ..Node::default()
+                        };
+                        if let Some(group) = current.as_mut() {
+                            attach(&mut group.children, &mut stack, indent, node);
+                        }
+                        continue;
+                    }
+                    Resolution::Unresolved => {
+                        report.aliases_unresolved += 1;
+                        let node = Node {
+                            title: label,
+                            ..Node::default()
+                        };
+                        if let Some(group) = current.as_mut() {
+                            attach(&mut group.children, &mut stack, indent, node);
+                        }
+                        continue;
+                    }
                 };
                 if slugs.iter().any(|s| page_volume(s).as_deref() != Some(book)) {
                     continue;
@@ -670,6 +721,8 @@ fn fill_keys(nodes: &mut [Node]) {
 pub struct BuildReport {
     pub missing_pages: usize,
     pub aliases_resolved: usize,
+    /// 目标有多个同题候选，按 1.1 规则须人工裁定，不自动链接。
+    pub aliases_ambiguous: usize,
     pub aliases_unresolved: usize,
     pub extra_pages: usize,
 }
@@ -696,7 +749,7 @@ mod tests {
     #[test]
     fn summary_groups_and_aliases() {
         let summary = "## A\n\n* [阿尔法 Alpha](a/alpha.md)\n* \\*乙——见 Alpha\n* [贝塔 Beta](a/beta.md)\n";
-        let aliases = AliasIndex { by_text: BTreeMap::from([("alpha".to_string(), "alpha".to_string())]) };
+        let aliases = AliasIndex { by_text: BTreeMap::from([("alpha".to_string(), "alpha".to_string())]), by_title: BTreeMap::new() };
         let (toc, report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         assert_eq!(toc.version, 1);
         assert_eq!(toc.book, "a");
@@ -713,7 +766,7 @@ mod tests {
     #[test]
     fn unresolved_alias_stays_plain() {
         let summary = "## A\n\n* \\*甲——见查无此条\n";
-        let aliases = AliasIndex { by_text: BTreeMap::new() };
+        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new() };
         let (toc, report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         let node = &toc.groups[0].children[0];
         assert!(node.href.is_none());
@@ -723,7 +776,7 @@ mod tests {
     #[test]
     fn missing_page_keeps_title_without_link() {
         let summary = "## A\n\n* [不存在](a/missing.md)\n";
-        let aliases = AliasIndex { by_text: BTreeMap::new() };
+        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new() };
         let (toc, report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         let node = &toc.groups[0].children[0];
         assert_eq!(node.title, "不存在");
@@ -751,7 +804,7 @@ mod tests {
     #[test]
     fn output_is_stable() {
         let summary = "## A\n\n* [阿尔法](a/alpha.md)\n";
-        let aliases = AliasIndex { by_text: BTreeMap::new() };
+        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new() };
         let (toc, _) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         assert_eq!(to_json(&toc), to_json(&toc));
     }
