@@ -2,15 +2,26 @@ name: 站点部署（Zola + Rust 构建器 + Pagefind）
 
 # 更新通道：
 #   * push（main）—— 壳仓代码（builder／主题指针／站点配置／工作流）改动即构建
-#   * schedule（UTC 03:17／09:17／15:17／21:17，每日 4 拍）—— 低频 cron 只负责开窗口，
+#   * schedule（UTC 00:17／06:17／12:17／18:17，每日 4 拍）—— 低频 cron 只负责开窗口，
 #     窗口内由 tools/poll-upstream.sh 每 5 分钟轮询两个上游仓；有变即构建
 #   * workflow_dispatch（sync_docs=true，默认）—— 手动拉取 docs＋themes 并部署
 #   * workflow_dispatch（sync_docs=false）—— 不拉取，按当前指针重放
 #
-# 为什么不是每 30 分钟 cron（2026-12-08 实测）：原 `7,37 * * * *` 的 59 次运行中位间隔
-# 8.37 小时、最长 25.3 小时（约 3 次/天），高频 cron 被 GitHub 实质降频；而内容仓每日
-# 3 次的低频 cron 从未漏拍。故改为「低频 cron 开窗口 + 窗口内自轮询」，把检查频率从
-# cron 解耦。轮询窗口 90 分钟、间隔 5 分钟，每拍最多 18 次廉价 ls-remote。
+# 为什么不是每 30 分钟 cron（2026-12-08／09 实测）：
+#   * 壳仓原 `7,37 * * * *`（48 次/天）的 59 次运行中位间隔 **8.37 小时**、最长 25.3 小时
+#     （日均约 3 次，达成率 6%）；
+#   * 对照组：内容仓 `catalog-drift` 的 3 次/天 cron，18.5 天实跑 34 次（日均 1.84，
+#     达成率 61%）——即**降频是本账号的普遍现象**，不是壳仓特有，低频 cron 也会掉拍。
+# 故不再依赖 cron 频率，改为「低频 cron 开窗口 + 窗口内自轮询」，把检查频率从 cron 解耦。
+#
+# 窗口 320 分钟 ≈ 接续下一拍（4 拍 × 320 分钟 = 21.3 小时覆盖；GitHub 托管 runner 单
+# 作业上限 6 小时，故不能再长）。每 5 分钟一拍廉价 ls-remote；有变立即 break 进入构建。
+# 考虑到 cron 本身达成率约 60%，实际最坏空档会拉到 8–10 小时——比改造前的 8.37 小时中位
+# 间隔持平或更好，且抓到变动后立即构建，不再等下一拍。
+#
+# 并发隔离：sync 作业长期占用并发槽，故单独放 `poll-upstream` 组（新拍取消旧拍，
+# cancel-in-progress: true）；build/deploy 留在 `pages` 组串行。否则一次 schedule 长跑
+# 会把 push 触发的构建堵在门外最长 5 小时。
 #
 # 构建链只有一条：Bun 编排 → Rust 构建器暂存 → Zola 渲染 → Pagefind 索引。
 # docs 与 themes 两个子模块每次一同更新；同步提交带 [skip ci]，避免自触发。
@@ -24,16 +35,13 @@ on:
         default: true
   schedule:
     # 低频 cron：每日 4 拍，错开整点与内容仓的 01/09/17 点定时。
-    - cron: "17 3,9,15,21 * * *"
+    # 与下方窗口宽度配对：4 × 320 分钟 = 21.3 小时，有约 2.7 小时空档（可接受）。
+    - cron: "17 0,6,12,18 * * *"
   push:
     branches: [main]
 
 permissions:
   contents: read
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   sync:
@@ -41,7 +49,12 @@ jobs:
       contents: write
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.sync_docs }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # 320 分钟窗口 + 余量；受 GitHub 托管 runner 单作业 6 小时上限约束，勿再调大。
+    timeout-minutes: 350
+    # 独立并发组：定时长跑不占 pages 槽，push 触发的构建可并行进来。
+    concurrency:
+      group: poll-upstream
+      cancel-in-progress: true
     outputs:
       changes_made: ${{ steps.check.outputs.changes_made }}
     steps:
@@ -55,11 +68,11 @@ jobs:
           git config --global user.name "ykla"
           git config --global user.email "yklaxds@gmail.com"
 
-      # 定时档开 90 分钟窗口轮询（约 18 拍）；push／手动档只查一次，行为与改造前一致。
+      # 定时档开 320 分钟窗口（约 64 拍，接续下一拍）；push／手动档只查一次。
       - name: 轮询上游并更新子模块
         id: poll
         env:
-          WINDOW: ${{ github.event_name == 'schedule' && '90' || '0' }}
+          WINDOW: ${{ github.event_name == 'schedule' && '320' || '0' }}
           INTERVAL: '300'
         run: bash tools/poll-upstream.sh .
 
@@ -97,6 +110,9 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 60
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     if: >-
       ${{
         always() && (
@@ -184,6 +200,10 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    # 同一并发组：保证 Pages 发布串行，不叠跑。
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     if: ${{ always() && needs.build.result == 'success' }}
     steps:
       - name: 部署到 GitHub Pages
