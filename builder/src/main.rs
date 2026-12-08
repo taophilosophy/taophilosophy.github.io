@@ -523,7 +523,8 @@ fn write_homepage(
         }
     });
     let mut ids = HashMap::new();
-    let (body, _counts) = transform(body, &full_rel, docs, &mut ids);
+    let mut upstream = UpstreamAnchors::default();
+    let (body, _counts) = transform(body, &full_rel, docs, &mut ids, &mut upstream);
     let mut s = String::new();
     s.push_str("+++\n");
     s.push_str(&format!("title = {}\n", toml_string(&title)));
@@ -684,12 +685,26 @@ fn walk_dir(
         let updated = git_times.get(&normalize_path(&full_rel)).cloned();
 
         let mut ids = HashMap::new();
+        // en 页继承上游 SEP 的标题 id：`en/<letter>/<slug>.md` 对应
+        // `html/<slug>/index.html`，补充件 `<slug>.<base>.md` 对应 `<base>.html`。
+        // zh 页不继承（中文标题另有体例，且正文锚点由自身标题生成）。
+        let mut upstream = if lang == "en" && !is_readme {
+            let file = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            let stem_name = file.strip_suffix(".md").unwrap_or(file);
+            let (slug, base) = match stem_name.split_once('.') {
+                Some((s, b)) => (s, b),
+                None => (stem_name, "index"),
+            };
+            upstream_anchors(docs, slug, base)
+        } else {
+            UpstreamAnchors::default()
+        };
         let body = strip_leading_h1(body);
         let authors = ver.as_ref().map(|v| v.authors.as_slice()).unwrap_or(&[]);
         let body = strip_leading_meta(body, authors, lang);
         let body = clean_annotated_headings(body, lang);
         let body = transform_references(&body, lang);
-        let (body_out, counts) = transform(&body, &full_rel, docs, &mut ids);
+        let (body_out, counts) = transform(&body, &full_rel, docs, &mut ids, &mut upstream);
 
         let sort_by = if lang == "zh" { "weight" } else { "title" };
         let mut s = String::with_capacity(body_out.len() + 420);
@@ -1425,11 +1440,20 @@ mod math_mode_tests {
 
     #[test]
     fn dollar_in_image_alt_does_not_eat_link() {
+        // 目标解析要有真实文件，否则回退成纯文本——用临时仓库而非 ../docs，
+        // 让本测试不依赖调用方 cwd（quality 工作流不检出 docs 子模块）。
+        let dir = std::env::temp_dir().join(format!("sep-img-alt-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("en/assets/decision-theory-descriptive")).unwrap();
+        std::fs::write(
+            dir.join("en/assets/decision-theory-descriptive/fig2a.svg"),
+            "<svg/>",
+        )
+        .unwrap();
         let mut c = counts();
         let out = transform_segment(
             "![circle with P1 with a line labeled '1' to the right pointing to '$1M'](../assets/decision-theory-descriptive/fig2a.svg)",
             "en/d/decision-theory-descriptive.md",
-            Path::new("../docs"),
+            &dir,
             &mut c,
         );
         // alt 里的单个 $ 不应把后续 `](…)` 吞进公式；目标应被重写为站点路径。
@@ -1437,13 +1461,78 @@ mod math_mode_tests {
             out.contains("](/en/assets/decision-theory-descriptive/fig2a.svg)"),
             "{out}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod upstream_anchor_tests {
+    use super::{anchor_key, heading_with_id, upstream_anchors, UpstreamAnchors};
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    // 上游 `id="KolmCompRand"` 的标题，按文字键被 en 侧同名标题消费。
+    #[test]
+    fn inherits_upstream_id_by_heading_text() {
+        let dir = std::env::temp_dir().join(format!("sep-up-anchor-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("html/chance-randomness")).unwrap();
+        std::fs::write(
+            dir.join("html/chance-randomness/index.html"),
+            r#"<html><body>
+<h2 id="Rand">2. Randomness</h2>
+<h3 id="ProdRand">2.2. Products of Random Sequences</h3>
+<h4 id="KolmCompRand">2.2.1 Kolmogorov Complexity &amp; Randomness</h4>
+<h2><a name="2">2. The Finitary Point of View</a></h2>
+</body></html>"#,
+        )
+        .unwrap();
+        let mut up = upstream_anchors(&dir, "chance-randomness", "index");
+        let mut ids = HashMap::new();
+        // en 侧标题带 Markdown 标记，文字键仍应命中。
+        let got = heading_with_id(
+            "#### 2.2.1 Kolmogorov Complexity & Randomness",
+            &mut ids,
+            &mut up,
+        )
+        .unwrap();
+        assert!(got.contains("{#KolmCompRand}"), "{got}");
+        // 旧式 `<a name>` 也算上游锚点。
+        let got = heading_with_id("## 2. The Finitary Point of View", &mut ids, &mut up).unwrap();
+        assert!(got.contains("{#2}"), "{got}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // 上游没有的标题回退到按文字生成的 slug，且不与已消费的上游 id 冲突。
+    #[test]
+    fn falls_back_to_slug_when_upstream_lacks_heading() {
+        let mut up = UpstreamAnchors::default();
+        let mut ids = HashMap::new();
+        let got = heading_with_id("## 9. A Heading Only In en", &mut ids, &mut up).unwrap();
+        assert!(got.contains("{#9-a-heading-only-in-en}"), "{got}");
+    }
+
+    // 缺上游件（quality 工作流不检出内容仓）时不得 panic，全部回退。
+    #[test]
+    fn missing_upstream_file_degrades_to_slug() {
+        let mut up = upstream_anchors(Path::new("definitely-not-here"), "x", "index");
+        let mut ids = HashMap::new();
+        let got = heading_with_id("## Something", &mut ids, &mut up).unwrap();
+        assert!(got.contains("{#something}"), "{got}");
+    }
+
+    #[test]
+    fn anchor_key_strips_markup_and_entities() {
+        assert_eq!(
+            anchor_key("2.2.1 Kolmogorov Complexity &amp; Randomness"),
+            anchor_key("2.2.1 *Kolmogorov Complexity* &amp; Randomness")
+        );
+        assert_eq!(anchor_key(r"\(x\) Theory"), "xtheory");
     }
 }
 
 #[cfg(test)]
 mod strip_h1_tests {
     use super::strip_leading_h1;
-
     #[test]
     fn strips_only_column_zero_leading_h1() {
         assert_eq!(strip_leading_h1("# Title\n\nBody\n"), "\nBody\n");
@@ -1644,7 +1733,11 @@ fn plain_heading(s: &str) -> String {
     out
 }
 
-fn heading_with_id(line: &str, ids: &mut HashMap<String, usize>) -> Option<String> {
+fn heading_with_id(
+    line: &str,
+    ids: &mut HashMap<String, usize>,
+    upstream: &mut UpstreamAnchors,
+) -> Option<String> {
     let trimmed_end = line.trim_end_matches('\n');
     let has_newline = trimmed_end.len() != line.len();
     let body = trimmed_end.trim_end();
@@ -1663,25 +1756,151 @@ fn heading_with_id(line: &str, ids: &mut HashMap<String, usize>) -> Option<Strin
     if text.ends_with('}') && text.rfind("{#").is_some() {
         return None;
     }
-    let base = heading_slug(&plain_heading(text));
-    let base = if base.is_empty() {
-        "section".to_string()
+    let plain = plain_heading(text);
+    // 上游 SEP 的 HTML 标题自带短 id（`id="KolmCompRand"`，或旧式
+    // `<h2><a name="2">`）。正文里的跨页链接按这些 id 写死，而按标题文字
+    // 生成的 slug 与之不同——不继承即断锚（web 上 17 处死锚，2026-12-08）。
+    // 对齐按标题文字键（剥标签/实体、只留 ASCII 字母数字小写）顺序游标进行。
+    let id = if let Some(id) = upstream.take(&plain) {
+        id
     } else {
-        base
+        let base = heading_slug(&plain);
+        let base = if base.is_empty() {
+            "section".to_string()
+        } else {
+            base
+        };
+        let count = ids.entry(base.clone()).or_insert(0);
+        let id = if *count == 0 {
+            base.clone()
+        } else {
+            format!("{base}-{count}")
+        };
+        *count += 1;
+        id
     };
-    let count = ids.entry(base.clone()).or_insert(0);
-    let id = if *count == 0 {
-        base.clone()
-    } else {
-        format!("{base}-{count}")
-    };
-    *count += 1;
     let mut result = format!("{} {}", "#".repeat(hashes), text);
     result.push_str(&format!(" {{#{id}}}"));
     if has_newline {
         result.push('\n');
     }
     Some(result)
+}
+
+/// 上游 HTML 标题锚点的按序游标。
+///
+/// 每页一份：`(标题文字键, 上游 id)` 列表按 HTML 出现顺序排列；`transform`
+/// 逐行喂入 Markdown 标题，按标题文字键匹配并消费，匹配不上就回退到按文字
+/// 生成的 slug。这样跨页链接里的旧锚点（`#VariCons`、`#2`）能落到对得上
+/// 的标题上，而不必改写 `en/` 镜像或冻结的 `html/`。
+#[derive(Default)]
+struct UpstreamAnchors {
+    items: Vec<(String, String)>,
+    cursor: usize,
+}
+
+impl UpstreamAnchors {
+    fn take(&mut self, plain: &str) -> Option<String> {
+        let key = anchor_key(plain);
+        if key.is_empty() {
+            return None;
+        }
+        let found = (self.cursor..self.items.len()).find(|&i| self.items[i].0 == key)?;
+        let id = self.items[found].1.clone();
+        self.cursor = found + 1;
+        Some(id)
+    }
+}
+
+/// 标题文字键：剥 HTML 标签与实体、只留 ASCII 字母数字、小写。
+/// 上下游两侧同口径，容忍 en 侧的 `*斜体*`、`[^注]`、`$公式$` 等 Markdown 标记。
+fn anchor_key(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            '<' => {
+                while i < bytes.len() && bytes[i] != '>' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            '&' => {
+                // 实体整体丢弃（`&rsquo;` 与 md 侧 `'` 都归一为无字符）
+                let mut j = i + 1;
+                let mut n = 0;
+                while j < bytes.len() && bytes[j] != ';' && n < 12 {
+                    j += 1;
+                    n += 1;
+                }
+                i = if j < bytes.len() && bytes[j] == ';' {
+                    j + 1
+                } else {
+                    i + 1
+                };
+            }
+            c if c.is_ascii_alphanumeric() => {
+                out.push(c.to_ascii_lowercase());
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// 读 `html/<slug>/<base>.html`，抽出标题锚点序列（`id=` 优先，旧式
+/// `<a name=>` 次之）。文件不存在或不可读时返回空表——继承是增强而非必需，
+/// 缺上游件不该让整次构建失败。
+fn upstream_anchors(docs: &Path, slug: &str, base: &str) -> UpstreamAnchors {
+    let path = docs.join("html").join(slug).join(format!("{base}.html"));
+    let Ok(text) = fs::read_to_string(&path) else {
+        return UpstreamAnchors::default();
+    };
+    let mut items = Vec::new();
+    for chunk in text.split("<h").skip(1) {
+        // chunk 以 `N...>` 开头（N 为 1–6）
+        if !chunk
+            .chars()
+            .next()
+            .is_some_and(|c| ('1'..='6').contains(&c))
+        {
+            continue;
+        }
+        let Some(gt) = chunk.find('>') else { continue };
+        let attrs = &chunk[..gt];
+        let rest = &chunk[gt + 1..];
+        let Some(end) = rest.find("</h") else {
+            continue;
+        };
+        let inner = &rest[..end];
+        let id = attr_value(attrs, "id").or_else(|| inline_anchor_id(inner));
+        if let Some(id) = id {
+            let key = anchor_key(inner);
+            if !key.is_empty() {
+                items.push((key, id));
+            }
+        }
+    }
+    UpstreamAnchors { items, cursor: 0 }
+}
+
+/// 从属性串取 `name="value"`。
+fn attr_value(attrs: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=\"");
+    let start = attrs.find(&needle)? + needle.len();
+    let end = attrs[start..].find('"')?;
+    let v = &attrs[start..start + end];
+    (!v.is_empty()).then(|| v.to_string())
+}
+
+/// 标题内包裹的 `<a name="X">` / `<a id="X">` / `<span id="X">`。
+fn inline_anchor_id(inner: &str) -> Option<String> {
+    let open = inner.find("<a ").or_else(|| inner.find("<span "))?;
+    let close = inner[open..].find('>')?;
+    let attrs = &inner[open..open + close];
+    attr_value(attrs, "id").or_else(|| attr_value(attrs, "name"))
 }
 
 /// 引用式定义 `[id]: target "title"` 的目标改写（图片与内链都可能用它）。
@@ -1901,6 +2120,7 @@ fn transform(
     full_rel: &str,
     repo: &Path,
     ids: &mut HashMap<String, usize>,
+    upstream: &mut UpstreamAnchors,
 ) -> (String, Counts) {
     let mut counts = Counts {
         md_links: 0,
@@ -1940,7 +2160,7 @@ fn transform(
         } else {
             line
         };
-        let line: &str = if let Some(h) = heading_with_id(base_line, ids) {
+        let line: &str = if let Some(h) = heading_with_id(base_line, ids, upstream) {
             counts.ids += 1;
             owned.push_str(&h);
             &owned

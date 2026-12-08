@@ -2,3 +2,10 @@
 # 内容仓 en/c/computing-responsibility.md 脚注里的 HTML 写坏了：`< href=“https://…”>`，
 # 弯引号 + 多余的 `<`，浏览器按纯文本处理。属内容侧错字，待内容仓修正。
 /en/c/computing-responsibility/|“https://plato.stanford.edu/archives/win2016/entries/moral-responsibility/”
+# 上游自身死锚（2026-12-08 逐个回源核验）：computational-complexity 的 notes.html 写
+# `../recursive-functions/#1.6`，而 recursive-functions 的 §1.6 实际 id 是 `ChurThes`，
+# 全页无 `1.6` 锚点。链接文字是 “Ackermann function”，语义上对应 §1.4
+# （`AckePeteFunc`）而非 §1.6（Church's Thesis），目标有歧义，不猜改；`html/` 冻结、
+# `en/` 镜像忠实照录，故在站点层显式豁免。其余 16 处同类断锚已由 builder 继承上游
+# 标题 id 修复（壳仓 2026-12-08），见内容仓 specs/073 results/shell-ci-anchor-fix.md。
+/en/c/computational-complexity/|/en/r/recursive-functions/#1.6
