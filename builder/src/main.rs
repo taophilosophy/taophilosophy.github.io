@@ -923,6 +923,10 @@ fn write_sections(
 }
 
 const PUBLIC_ALLOWLIST: &[&str] = &["favicon.ico", "logo.svg", "og-cover.png"];
+/// `docs/public/` 下允许的目录：SEP 词条引用的符号图（`../../symbols/…`）。
+/// 中文页在根深度解析到 `/symbols/`，英文页在 `/en/<letter>/<slug>/` 解析到
+/// `/en/symbols/`，因此同一份目录复制到两处。
+const PUBLIC_DIRS: &[&str] = &["symbols"];
 
 fn copy_public(docs: &Path, static_dir: &Path) -> Result<(), String> {
     let public = docs.join("public");
@@ -942,10 +946,18 @@ fn copy_public(docs: &Path, static_dir: &Path) -> Result<(), String> {
             return Err(format!("{} 是符号链接，拒绝处理", path.display()));
         }
         let name = entry.file_name().to_string_lossy().to_string();
+        if ft.is_dir() && PUBLIC_DIRS.contains(&name.as_str()) {
+            for dest in [static_dir.join(&name), static_dir.join("en").join(&name)] {
+                fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+                copy_dir(&path, &dest)?;
+            }
+            continue;
+        }
         if !PUBLIC_ALLOWLIST.contains(&name.as_str()) {
             return Err(format!(
-                "docs/public/{name} 不在允许清单（{}）内；站点静态命名空间只允许站点图标与分享图",
-                PUBLIC_ALLOWLIST.join(", ")
+                "docs/public/{name} 不在允许清单（{} / 目录 {}）内；站点静态命名空间只允许站点图标、分享图与符号图",
+                PUBLIC_ALLOWLIST.join(", "),
+                PUBLIC_DIRS.join(", ")
             ));
         }
         if !ft.is_file() {

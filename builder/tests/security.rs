@@ -95,6 +95,19 @@ fn rejects_unknown_public_asset() {
 }
 
 #[test]
+fn copies_symbols_into_both_trees() {
+    let root = temp_site("symbols");
+    fixture(&root);
+    write(&root.join("docs/public/symbols/inpho.png"), "png\n");
+    let out = run(&root, "content", "static");
+    assert!(out.status.success(), "{}", stderr(&out));
+    // 中文页在根深度解析 `/symbols/`，英文页解析 `/en/symbols/`。
+    assert!(root.join("static/symbols/inpho.png").is_file());
+    assert!(root.join("static/en/symbols/inpho.png").is_file());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn math_contract_marks_real_math_and_skips_link_labels() {
     let root = temp_site("math");
     fixture(&root);
