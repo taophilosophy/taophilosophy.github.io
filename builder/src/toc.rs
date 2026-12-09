@@ -92,16 +92,21 @@ pub struct CatalogOutline {
 pub struct AliasIndex {
     by_text: BTreeMap<String, String>,
     by_title: BTreeMap<String, Hits>,
+    /// 逐条裁定表（`baseline/alias-rulings.json`）：兜住 catalog 与页面标题
+    /// 都判不出的历史别名（含已归档条目）。最高优先级，因为它经过人工复核。
+    by_ruling: BTreeMap<String, String>,
 }
 
 impl AliasIndex {
     pub fn from_catalog(path: &Path) -> Result<Self, String> {
         let mut by_text = BTreeMap::new();
         let mut by_title: BTreeMap<String, Hits> = BTreeMap::new();
+        let by_ruling = BTreeMap::new();
         if !path.is_file() {
             return Ok(Self {
                 by_text,
                 by_title,
+                by_ruling,
             });
         }
         let text = std::fs::read_to_string(path)
@@ -112,6 +117,7 @@ impl AliasIndex {
             return Ok(Self {
                 by_text,
                 by_title,
+                by_ruling,
             });
         };
         for row in rows {
@@ -136,7 +142,40 @@ impl AliasIndex {
                 }
             }
         }
-        Ok(Self { by_text, by_title })
+        Ok(Self {
+            by_text,
+            by_title,
+            by_ruling,
+        })
+    }
+
+    /// 载入逐条裁定表；文件缺失时保持空表（行为退回两级索引）。
+    pub fn load_rulings(&mut self, path: &Path) -> Result<usize, String> {
+        if !path.is_file() {
+            return Ok(0);
+        }
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("读 {} 失败: {e}", path.display()))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("解析裁定表失败: {e}"))?;
+        let Some(rows) = value.get("rows").and_then(|r| r.as_array()) else {
+            return Ok(0);
+        };
+        let mut count = 0;
+        for row in rows {
+            let (Some(see), Some(slug)) = (
+                row.get("see").and_then(|v| v.as_str()),
+                row.get("slug").and_then(|v| v.as_str()),
+            ) else {
+                continue;
+            };
+            if see.is_empty() || slug.is_empty() {
+                continue;
+            }
+            self.by_ruling.insert(see.to_string(), slug.to_string());
+            count += 1;
+        }
+        Ok(count)
     }
 
     /// 索引条目数（诊断用）。
@@ -181,6 +220,10 @@ impl AliasIndex {
     }
 
     fn resolve_one(&self, part: &str) -> PartResolution {
+        // 0. 逐条裁定表最高优先：它经过机器复算 + 人工复核。
+        if let Some(slug) = self.by_ruling.get(part.trim()) {
+            return PartResolution::Found(slug.clone());
+        }
         let key = normalize_lookup(part);
         if let Some(slug) = self.by_text.get(&key) {
             return PartResolution::Found(slug.clone());
@@ -749,7 +792,7 @@ mod tests {
     #[test]
     fn summary_groups_and_aliases() {
         let summary = "## A\n\n* [阿尔法 Alpha](a/alpha.md)\n* \\*乙——见 Alpha\n* [贝塔 Beta](a/beta.md)\n";
-        let aliases = AliasIndex { by_text: BTreeMap::from([("alpha".to_string(), "alpha".to_string())]), by_title: BTreeMap::new() };
+        let aliases = AliasIndex { by_text: BTreeMap::from([("alpha".to_string(), "alpha".to_string())]), by_title: BTreeMap::new(), by_ruling: BTreeMap::new() };
         let (toc, report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         assert_eq!(toc.version, 1);
         assert_eq!(toc.book, "a");
@@ -766,7 +809,7 @@ mod tests {
     #[test]
     fn unresolved_alias_stays_plain() {
         let summary = "## A\n\n* \\*甲——见查无此条\n";
-        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new() };
+        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new(), by_ruling: BTreeMap::new() };
         let (toc, report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         let node = &toc.groups[0].children[0];
         assert!(node.href.is_none());
@@ -776,7 +819,7 @@ mod tests {
     #[test]
     fn missing_page_keeps_title_without_link() {
         let summary = "## A\n\n* [不存在](a/missing.md)\n";
-        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new() };
+        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new(), by_ruling: BTreeMap::new() };
         let (toc, report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         let node = &toc.groups[0].children[0];
         assert_eq!(node.title, "不存在");
@@ -804,7 +847,7 @@ mod tests {
     #[test]
     fn output_is_stable() {
         let summary = "## A\n\n* [阿尔法](a/alpha.md)\n";
-        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new() };
+        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new(), by_ruling: BTreeMap::new() };
         let (toc, _) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         assert_eq!(to_json(&toc), to_json(&toc));
     }

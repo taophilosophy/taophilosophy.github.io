@@ -810,7 +810,10 @@ fn write_toc_files(docs: &Path, out: &Path, _static_dir: &Path) -> Result<(), St
     let summary_markdown = read_text_checked(&summary_path, "SUMMARY").ok();
     let catalog_path = docs.join("zh").join("mu-lu-s.md");
     let catalog_markdown = read_text_checked(&catalog_path, "mu-lu-s").unwrap_or_default();
-    let aliases = toc::AliasIndex::from_catalog(&docs.join("baseline").join("catalog.json"))?;
+    let mut aliases = toc::AliasIndex::from_catalog(&docs.join("baseline").join("catalog.json"))?;
+    // 逐条裁定表（200 条 see→slug）：catalog 与页面标题都判不出的历史别名。
+    let rulings = aliases.load_rulings(&docs.join("baseline").join("alias-rulings.json"))?;
+    println!("alias_rulings={rulings}");
 
     let zh = toc_build::collect_pages(out, "zh")?;
     toc_build::write_all(
