@@ -144,3 +144,24 @@ fn rejects_symlinked_asset() {
     assert!(stderr(&out).contains("符号链接"), "{}", stderr(&out));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn rejects_backslash_directory_name() {
+    let root = temp_site("backslash-dir");
+    fixture(&root);
+    // Linux 允许反斜杠出现在目录名中；`..\..\escaped` 会被构建器转成
+    // `../../escaped`，若不做 containment 检查就会写出 content/ 之外。
+    let dir = root.join("docs/zh/a\\..\\..\\escaped");
+    fs::create_dir_all(&dir).expect("创建反斜杠目录");
+    write(&dir.join("page.md"), "# Page\n");
+    let out = run(&root, "content", "static");
+    assert!(!out.status.success(), "反斜杠目录必须被拒绝");
+    assert!(
+        stderr(&out).contains("反斜杠") || stderr(&out).contains("控制字符"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!root.join("escaped").exists(), "不得写出 content 之外");
+    let _ = fs::remove_dir_all(&root);
+}

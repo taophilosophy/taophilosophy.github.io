@@ -106,6 +106,16 @@ fn logical_key(lang: &str, rel: &str) -> Result<String, String> {
     Ok(name)
 }
 
+/// 卷名只允许普通路径组件：非空、非 `.`/`..`、不含 `/`、`\` 与控制字符。
+fn safe_volume(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && !value.contains('/')
+        && !value.contains('\\')
+        && !value.chars().any(char::is_control)
+}
+
 /// 语言无关键 → 站内 URL（与 builder 的 url_for 保持一致）。
 fn url_for_key(lang: &str, key: &str) -> String {
     let mut url = String::from("/");
@@ -193,6 +203,11 @@ pub fn write_all(
         if pages.is_empty() {
             continue;
         }
+        // 卷名来自暂存目录名，直接拼进 TOC 文件名；拒绝路径分隔符、`..`
+        // 与控制字符，避免把 toc.* 写到 content/ 之外。
+        if !safe_volume(volume) {
+            return Err(format!("不安全的卷目录名: {volume}"));
+        }
         let (mut summary_toc, report) =
             toc::build_summary_toc(volume, lang, summary, pages, aliases);
         if let Some(pre) = &preamble {
@@ -245,5 +260,17 @@ mod tests {
     fn url_matches_layout() {
         assert_eq!(url_for_key("zh", "a/alpha"), "/a/alpha/");
         assert_eq!(url_for_key("en", "a/alpha"), "/en/a/alpha/");
+    }
+
+    #[test]
+    fn rejects_unsafe_volume_names() {
+        assert!(safe_volume("a"));
+        assert!(safe_volume("shu-yu-biao"));
+        assert!(!safe_volume(""));
+        assert!(!safe_volume("."));
+        assert!(!safe_volume(".."));
+        assert!(!safe_volume("a/b"));
+        assert!(!safe_volume("a\\b"));
+        assert!(!safe_volume("a\nb"));
     }
 }

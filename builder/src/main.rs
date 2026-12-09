@@ -199,6 +199,36 @@ fn guarded_output(docs: &Path, path: &Path, label: &str) -> Result<PathBuf, Stri
     Ok(abs)
 }
 
+/// 逐目录写出的相对路径必须只含普通组件：拒绝绝对路径、`.`/`..`、反斜杠与控制字符。
+/// `walk_dir` 已拒绝异常文件名，这里是对 `dirs` 集合的第二道防线（也便于单测直接覆盖）。
+fn safe_output_dir(dir: &str) -> Option<PathBuf> {
+    if dir.is_empty() {
+        return None;
+    }
+    let path = Path::new(dir);
+    if path.is_absolute() {
+        return None;
+    }
+    let mut cleaned = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => {
+                let text = part.to_string_lossy();
+                if text.is_empty() || text.contains('\\') || text.chars().any(|c| c.is_control()) {
+                    return None;
+                }
+                cleaned.push(part);
+            }
+            _ => return None,
+        }
+    }
+    if cleaned.as_os_str().is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
 fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
     let docs = canonical_dir(docs, "docs")?;
     if !dir_if_present(&docs.join("zh"), "docs/zh")?
@@ -626,6 +656,16 @@ fn walk_dir(
 
     for entry in entries {
         let path = entry.path();
+        let entry_name = entry.file_name().to_string_lossy().to_string();
+        // 反斜杠在 Linux 上是合法文件名字符，但会被下方 replace('\\', "/") 变成
+        // 路径分隔符，使 `..\..\x` 以普通目录名绕过 contains("..") 检查；控制字符
+        // 则可能污染 front matter。两者都拒绝。
+        if entry_name.contains('\\') || entry_name.chars().any(|c| c.is_control()) {
+            return Err(format!(
+                "{}: 文件名含反斜杠或控制字符，拒绝处理（跨平台路径歧义）",
+                path.display()
+            ));
+        }
         let ft = entry.file_type().map_err(|e| e.to_string())?;
         if ft.is_symlink() {
             return Err(format!("{} 是符号链接，拒绝处理", path.display()));
@@ -849,6 +889,9 @@ fn write_sections(
             continue;
         }
         let last = dir.rsplit('/').next().unwrap_or(dir);
+        let Some(dir_path) = safe_output_dir(dir) else {
+            return Err(format!("不安全的 section 目录: {dir}"));
+        };
         let mut title = last.to_string();
         if last.len() == 1 && last.chars().all(|c| c.is_ascii_alphabetic()) {
             title = last.to_uppercase();
@@ -862,14 +905,15 @@ fn write_sections(
             "_index.en.md"
         };
         let mut body = format!(
-            "+++\ntitle = \"{}\"\ntemplate = \"section.html\"\nsort_by = \"{sort_by}\"\n",
-            title.replace('"', "\\\"")
+            "+++\ntitle = {}\ntemplate = \"section.html\"\nsort_by = \"{sort_by}\"\n",
+            toml_string(&title)
         );
         if lang == "zh" {
-            body.push_str(&format!("aliases = [\"/zh/{dir}/\"]\n"));
+            let alias = format!("/zh/{dir}/");
+            body.push_str(&format!("aliases = [{}]\n", toml_string(&alias)));
         }
         body.push_str("+++\n");
-        let dest = out.join(dir).join(file);
+        let dest = out.join(&dir_path).join(file);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -949,7 +993,15 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let s = entry.path();
-        let d = dst.join(entry.file_name());
+        let name = entry.file_name();
+        let name_text = name.to_string_lossy();
+        if name_text.contains('\\') || name_text.chars().any(|c| c.is_control()) {
+            return Err(format!(
+                "{}: 文件名含反斜杠或控制字符，拒绝处理",
+                s.display()
+            ));
+        }
+        let d = dst.join(&name);
         let ft = entry.file_type().map_err(|e| e.to_string())?;
         if ft.is_symlink() {
             return Err(format!("{} 是符号链接，拒绝处理", s.display()));
@@ -2652,7 +2704,48 @@ fn normalize(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::wrap_math;
+    use super::*;
+
+    fn temp_out(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("sep-builder-unit-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let out = root.join("content");
+        fs::create_dir_all(&out).expect("创建临时 content");
+        out
+    }
+
+    #[test]
+    fn rejects_section_dir_escape() {
+        let out = temp_out("section-escape");
+        let dirs = BTreeSet::from([("../escaped".to_string(), "zh".to_string())]);
+        let index_dirs = BTreeSet::new();
+        let summary = Summary {
+            weight: HashMap::new(),
+            title: HashMap::new(),
+            group_title: HashMap::new(),
+        };
+        let result = write_sections(&out, &dirs, &index_dirs, &summary);
+        assert!(result.is_err(), "越界目录必须被拒绝");
+        assert!(!out.parent().unwrap().join("escaped").exists());
+        let _ = fs::remove_dir_all(out.parent().unwrap());
+    }
+
+    #[test]
+    fn section_title_is_toml_escaped() {
+        let out = temp_out("section-title");
+        let dirs = BTreeSet::from([("aa".to_string(), "zh".to_string())]);
+        let index_dirs = BTreeSet::new();
+        let summary = Summary {
+            weight: HashMap::new(),
+            title: HashMap::new(),
+            group_title: HashMap::from([("aa".to_string(), "x\"\\\n".to_string())]),
+        };
+        write_sections(&out, &dirs, &index_dirs, &summary).expect("写 section");
+        let text = fs::read_to_string(out.join("aa/_index.md")).expect("读 section");
+        assert!(text.contains(r#"title = "x\"\\\n""#), "{text}");
+        let _ = fs::remove_dir_all(out.parent().unwrap());
+    }
 
     #[test]
     fn marks_math_that_needs_isolation() {
