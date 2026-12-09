@@ -52,3 +52,5 @@ nav_mode = "data"
 toc_per_doc = true
 math = true
 pagefind = true
+# 页脚只保留一句话（彫刻工藝研究社 © 2024-2026），不显示 GitHub/问题反馈/许可。
+footer_meta = false
