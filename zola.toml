@@ -44,7 +44,11 @@ title = "Stanford Encyclopedia of Philosophy — English Source"
 description = "English source text mirrored for the SEP-CN translation project."
 
 # 主题层：meta CSP 与逐卷目录（构建器直出，见 specs/079）。
+# 主题通用化后 math/pagefind 默认关闭，SEP 站必须显式开启：
+# pagefind = 搜索入口与弹窗；math = MathJax 按需加载。
 [extra.sep]
 csp = true
 nav_mode = "data"
 toc_per_doc = true
+math = true
+pagefind = true

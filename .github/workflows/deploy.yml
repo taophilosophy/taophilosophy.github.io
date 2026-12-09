@@ -176,9 +176,19 @@ jobs:
           python3 tools/linkcheck.py public
 
       - name: 渲染残留扫描（G29；073-C1，zh 硬门）
-        # 只对中文成品硬拦：裸 ** / 字面 [^ / ]( 链接残留 / 数学哨兵 @@M
+        # 只对中文成品硬拦：裸 ** / 字面 [^ / ]( 链接残留 / 数学哨兵 @@M。
+        # 中文是默认语言，成品在 public/ 根下；public/zh 只是跳转存根，
+        # 不能作为扫描对象（此前扫它等于空转）。
         working-directory: docs
-        run: cargo run --locked -p sep-core -- check render-artifacts --dir "$GITHUB_WORKSPACE/public/zh"
+        run: |
+          set -euo pipefail
+          for d in "$GITHUB_WORKSPACE"/public/*/; do
+            base="$(basename "$d")"
+            case "$base" in
+              en|zh) continue ;;
+            esac
+            cargo run --locked -q -p sep-core -- check render-artifacts --dir "$d"
+          done
 
       - name: 渲染残留扫描（G29；en 镜像报告，不阻断）
         # en/ 为镜像原文，残留只报告不改硬门（2026-12-06 用户裁定）

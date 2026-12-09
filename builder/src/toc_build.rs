@@ -4,26 +4,32 @@
 //! 文件系统扫描、卷切分与写盘。输入是构建器自己刚写出的 `content/`，
 //! 因此页面集合与最终站点完全一致（不会漏掉未列入 SUMMARY 的补充材料）。
 
-use crate::toc::{
-    self, AliasIndex, BuildReport, PageRef, Toc,
-};
-use std::collections::BTreeMap;
+use crate::toc::{self, AliasIndex, BuildReport, PageRef, Toc};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 /// 默认语言：zh 在站点根，其它语言在 `/<lang>/` 下。
 const DEFAULT_LANGUAGE: &str = "zh";
 
+/// 卷（顶层目录）→ 页面列表。
+pub type Volumes = BTreeMap<String, Vec<PageRef>>;
+
+/// 扫描结果：卷集合 + 无卷属的根页面。
+pub type PageScan = (Volumes, Vec<PageRef>);
+
 /// 扫描某语言的全部页面，按卷（顶层目录）分组。
 ///
 /// content/ 里两种语言同目录、用 `.en.md` 后缀区分（zh 无后缀），因此这里是
 /// 全树扫描后按后缀过滤，而不是只看 `content/<lang>/`。
-/// 返回 `卷 → 页面列表`；页面按最终 URL 稳定排序，保证两次构建一致。
-pub fn collect_pages(out: &Path, lang: &str) -> Result<BTreeMap<String, Vec<PageRef>>, String> {
+/// 返回 `(卷 → 页面列表, 根页面列表)`；无 `/` 的根页（术语表、关于等）
+/// 单独返回，避免被当成"伪卷"生成只含空分组的目录。页面按最终 URL 稳定排序。
+pub fn collect_pages(out: &Path, lang: &str) -> Result<PageScan, String> {
     let root = out.to_path_buf();
-    let mut volumes: BTreeMap<String, Vec<PageRef>> = BTreeMap::new();
+    let mut volumes: Volumes = BTreeMap::new();
+    let mut roots: Vec<PageRef> = Vec::new();
     if !root.is_dir() {
-        return Ok(volumes);
+        return Ok((volumes, roots));
     }
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
@@ -60,24 +66,23 @@ pub fn collect_pages(out: &Path, lang: &str) -> Result<BTreeMap<String, Vec<Page
                 continue;
             }
             let key = logical_key(lang, &rel_str)?;
-            let (Some(volume), Some(_)) = (key.split('/').next(), Some(())) else {
-                continue;
-            };
             let title = read_title(&path).unwrap_or_else(|| key.clone());
-            volumes
-                .entry(volume.to_string())
-                .or_default()
-                .push(PageRef {
-                    href: url_for_key(lang, &key),
-                    key,
-                    title,
-                });
+            let page = PageRef {
+                href: url_for_key(lang, &key),
+                key: key.clone(),
+                title,
+            };
+            match key.split_once('/') {
+                Some((volume, _)) => volumes.entry(volume.to_string()).or_default().push(page),
+                None => roots.push(page),
+            }
         }
     }
     for pages in volumes.values_mut() {
         pages.sort_by(|a, b| a.href.cmp(&b.href));
     }
-    Ok(volumes)
+    roots.sort_by(|a, b| a.href.cmp(&b.href));
+    Ok((volumes, roots))
 }
 
 /// 暂存文件名 → 语言无关键：去掉 `.en.md` 与 `en/` 前缀、`.md` 后缀。
@@ -143,19 +148,56 @@ fn read_title(path: &Path) -> Option<String> {
 pub fn write_all(
     out: &Path,
     lang: &str,
-    volumes: &BTreeMap<String, Vec<PageRef>>,
+    volumes: &Volumes,
+    roots: &[PageRef],
     summary_markdown: Option<&str>,
     catalog_markdown: &str,
     aliases: &AliasIndex,
 ) -> Result<(), String> {
     let mut report_total = BuildReport::default();
+    // 先建全站目录：SUMMARY 第一个 `##` 之前的条目（结构上无卷属）组成前言组，
+    // 供根页回退，并注入每卷目录首位（术语表/人名表等处处可达）。
+    let mut preamble: Option<toc::Node> = None;
+    let summary = summary_markdown.unwrap_or("");
+    let all: Vec<PageRef> = volumes
+        .values()
+        .flatten()
+        .chain(roots.iter())
+        .cloned()
+        .collect();
+    if !all.is_empty() {
+        let (mut global, _) = toc::build_summary_toc("", lang, summary, &all, aliases);
+        global.book = String::new();
+        // 只保留当前语言真实存在的页面节点：英文侧没有术语表/关于等中文页，
+        // 不能让它们以无链接标题的形式混进每卷侧栏。
+        let lang_keys: BTreeSet<&str> = all.iter().map(|p| p.key.as_str()).collect();
+        for group in &mut global.groups {
+            if group.title.is_empty() {
+                group
+                    .children
+                    .retain(|n| n.key.as_deref().is_some_and(|k| lang_keys.contains(k)));
+            }
+        }
+        // 空的前言组没有渲染价值，去掉（英文侧可能全部落空）。
+        global
+            .groups
+            .retain(|g| !g.title.is_empty() || !g.children.is_empty());
+        preamble = global
+            .groups
+            .iter()
+            .find(|g| g.title.is_empty() && !g.children.is_empty())
+            .cloned();
+        write_toc(out, &format!("toc.{lang}.json"), &global)?;
+    }
     for (volume, pages) in volumes {
         if pages.is_empty() {
             continue;
         }
-        let markdown = summary_markdown.unwrap_or("");
-        let (summary_toc, report) =
-            toc::build_summary_toc(volume, lang, markdown, pages, aliases);
+        let (mut summary_toc, report) =
+            toc::build_summary_toc(volume, lang, summary, pages, aliases);
+        if let Some(pre) = &preamble {
+            summary_toc.groups.insert(0, pre.clone());
+        }
         write_toc(out, &format!("toc.doc.{volume}.{lang}.json"), &summary_toc)?;
         report_total.missing_pages += report.missing_pages;
         report_total.aliases_resolved += report.aliases_resolved;
@@ -172,19 +214,6 @@ pub fn write_all(
         report_total.missing_pages += report.missing_pages;
         report_total.extra_pages += report.extra_pages;
     }
-    // 根页与首页：全站汇总，供 doc_key 为空的页面回退。
-    let all: Vec<PageRef> = volumes.values().flatten().cloned().collect();
-    if !all.is_empty() {
-        let (mut global, _) = toc::build_summary_toc(
-            "",
-            lang,
-            summary_markdown.unwrap_or(""),
-            &all,
-            aliases,
-        );
-        global.book = String::new();
-        write_toc(out, &format!("toc.{lang}.json"), &global)?;
-    }
     println!(
         "toc.lang={lang} volumes={} aliases_found={} aliases_ambiguous={} aliases_unresolved={} missing={} extra={}",
         volumes.len(),
@@ -199,8 +228,7 @@ pub fn write_all(
 
 fn write_toc(out: &Path, name: &str, toc: &Toc) -> Result<(), String> {
     let path = out.join(name);
-    fs::write(&path, toc::to_json(toc))
-        .map_err(|e| format!("写 {} 失败: {e}", path.display()))
+    fs::write(&path, toc::to_json(toc)).map_err(|e| format!("写 {} 失败: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -210,10 +238,7 @@ mod tests {
     #[test]
     fn logical_key_strips_language() {
         assert_eq!(logical_key("zh", "a/alpha.md").unwrap(), "a/alpha");
-        assert_eq!(
-            logical_key("en", "a/alpha.en.md").unwrap(),
-            "a/alpha"
-        );
+        assert_eq!(logical_key("en", "a/alpha.en.md").unwrap(), "a/alpha");
     }
 
     #[test]
@@ -221,5 +246,4 @@ mod tests {
         assert_eq!(url_for_key("zh", "a/alpha"), "/a/alpha/");
         assert_eq!(url_for_key("en", "a/alpha"), "/en/a/alpha/");
     }
-
 }

@@ -815,20 +815,22 @@ fn write_toc_files(docs: &Path, out: &Path, _static_dir: &Path) -> Result<(), St
     let rulings = aliases.load_rulings(&docs.join("baseline").join("alias-rulings.json"))?;
     println!("alias_rulings={rulings}");
 
-    let zh = toc_build::collect_pages(out, "zh")?;
+    let (zh, zh_roots) = toc_build::collect_pages(out, "zh")?;
     toc_build::write_all(
         out,
         "zh",
         &zh,
+        &zh_roots,
         summary_markdown.as_deref(),
         &catalog_markdown,
         &aliases,
     )?;
-    let en = toc_build::collect_pages(out, "en")?;
+    let (en, en_roots) = toc_build::collect_pages(out, "en")?;
     toc_build::write_all(
         out,
         "en",
         &en,
+        &en_roots,
         summary_markdown.as_deref(),
         &catalog_markdown,
         &aliases,

@@ -73,13 +73,6 @@ impl PageRef {
     }
 }
 
-/// 分类目录（mu-lu-s）的标题层级：`#`/`##`/`###`/… 各自成组。
-#[derive(Debug, Default)]
-pub struct CatalogOutline {
-    /// 分组标题路径，如 ["西方哲学史", "古代哲学", "早期希腊自然哲学"]。
-    pub groups: Vec<Vec<String>>,
-}
-
 /// 别名解析器：`see` 文本 → 目标页面。
 ///
 /// 只用权威来源 `baseline/catalog.json` 的 `alias_rows`：`href_text` 是 SEP
@@ -88,6 +81,7 @@ pub struct CatalogOutline {
 /// 两级索引，与 1.1 阶段（`tools/check_summary.py`）口径一致：
 /// - `by_text`：`href_text` 归一化后精确匹配；
 /// - `by_title`：标题归一化后匹配，同题多命中记为歧义（1.1 要求人工裁定）。
+///
 /// 不做相似度打分、不做“后缀包含”之类的模糊匹配。
 pub struct AliasIndex {
     by_text: BTreeMap<String, String>,
@@ -190,7 +184,7 @@ impl AliasIndex {
     /// 2. 标题归一化（去非字母数字、去撇号）后在 `alias_rows` 中**唯一**命中。
     ///    同题多命中（如多个 `*-political` 子词条同题）判为歧义，按 1.1 规则
     ///    必须人工裁定，本函数返回 `Ambiguous`，不猜。
-    /// 零命中返回 `Unresolved`——保留纯文本，不产生死链。
+    /// 3. 零命中返回 `Unresolved`——保留纯文本，不产生死链。
     pub fn resolve(&self, see: &str) -> Resolution {
         let parts: Vec<&str> = see
             .split(['；', ';', '、'])
@@ -292,14 +286,11 @@ pub fn parse_summary_line(line: &str) -> SummaryLine {
     if let Some(rest) = trimmed.strip_prefix("## ") {
         return SummaryLine::Group(clean_title(rest.trim()));
     }
-    if trimmed.starts_with("# ") {
-        return SummaryLine::Group(clean_title(trimmed[2..].trim()));
+    if let Some(rest) = trimmed.strip_prefix("# ") {
+        return SummaryLine::Group(clean_title(rest.trim()));
     }
     let body = trimmed.trim_start();
-    let Some(rest) = body
-        .strip_prefix("* ")
-        .or_else(|| body.strip_prefix("- "))
-    else {
+    let Some(rest) = body.strip_prefix("* ").or_else(|| body.strip_prefix("- ")) else {
         return SummaryLine::Ignored;
     };
     // 别名行：`* \*中文显示 ——见 中文标题 English — see Index Name`
@@ -307,7 +298,10 @@ pub fn parse_summary_line(line: &str) -> SummaryLine {
     if let Some(alias) = rest.strip_prefix("\\*") {
         let alias = alias.trim();
         if let Some((head, see)) = split_last_see(alias) {
-            let label = head.split_once("——见").map(|(left, _)| left).unwrap_or(head);
+            let label = head
+                .split_once("——见")
+                .map(|(left, _)| left)
+                .unwrap_or(head);
             return SummaryLine::Alias {
                 label: clean_title(label.trim()),
                 see: see.trim().to_string(),
@@ -357,17 +351,20 @@ pub fn clean_title(text: &str) -> String {
         .join(" ")
 }
 
+/// 分类目录提取结果：`[(分组路径, [(标题, href)])]`。
+pub type CatalogGroups = Vec<(Vec<String>, Vec<(String, String)>)>;
+
 /// 从 mu-lu-s 提取「页面 → 分组路径」映射。
 ///
 /// 分类目录用 `#`/`##`/`###`/`####`/`#####` 表示层级，每个标题后跟条目。
 /// 只收有 `.md` 链接的条目；别名行（mu-lu-s 目前没有）按 SUMMARY 同样处理。
-pub fn catalog_groups(markdown: &str) -> Vec<(Vec<String>, Vec<(String, String)>)> {
-    let mut out: Vec<(Vec<String>, Vec<(String, String)>)> = Vec::new();
+pub fn catalog_groups(markdown: &str) -> CatalogGroups {
+    let mut out: CatalogGroups = Vec::new();
     let mut stack: Vec<(usize, String)> = Vec::new();
     for line in markdown.lines() {
         let trimmed = line.trim_end_matches('\r');
         let hashes = trimmed.chars().take_while(|c| *c == '#').count();
-        if hashes >= 1 && hashes <= 6 && trimmed.chars().nth(hashes) == Some(' ') {
+        if (1..=6).contains(&hashes) && trimmed.chars().nth(hashes) == Some(' ') {
             let title = clean_title(trimmed[hashes..].trim());
             if title.is_empty() {
                 continue;
@@ -384,7 +381,12 @@ pub fn catalog_groups(markdown: &str) -> Vec<(Vec<String>, Vec<(String, String)>
             out.push((path, Vec::new()));
             continue;
         }
-        if let Some((text, href)) = split_link(trimmed.trim_start().trim_start_matches("* ").trim_start_matches("- ")) {
+        if let Some((text, href)) = split_link(
+            trimmed
+                .trim_start()
+                .trim_start_matches("* ")
+                .trim_start_matches("- "),
+        ) {
             if href.ends_with(".md") {
                 if let Some(last) = out.last_mut() {
                     last.1.push((clean_title(&text), href));
@@ -409,30 +411,46 @@ pub fn build_summary_toc(
 ) -> (Toc, BuildReport) {
     let mut report = BuildReport::default();
     if std::env::var("SEP_TOC_DEBUG").is_ok() && book == "a" && lang == "zh" {
-        eprintln!("debug: alias_index_size={} pages={}", aliases.len(), pages.len());
-        for line in summary_markdown.lines().filter(|l| l.contains("——见")).take(1) {
+        eprintln!(
+            "debug: alias_index_size={} pages={}",
+            aliases.len(),
+            pages.len()
+        );
+        for line in summary_markdown
+            .lines()
+            .filter(|l| l.contains("——见"))
+            .take(1)
+        {
             eprintln!("debug: line={line}");
             eprintln!("debug: parsed={:?}", parse_summary_line(line));
         }
     }
-    let page_by_key: BTreeMap<&str, &PageRef> =
-        pages.iter().map(|p| (p.key.as_str(), p)).collect();
+    let page_by_key: BTreeMap<&str, &PageRef> = pages.iter().map(|p| (p.key.as_str(), p)).collect();
     let page_by_href: BTreeMap<&str, &PageRef> =
         pages.iter().map(|p| (p.href.as_str(), p)).collect();
 
     let mut groups: Vec<Node> = Vec::new();
-    let mut current: Option<Node> = None;
+    // 全站目录（book 为空）从 SUMMARY 开头收集无卷属的根条目，作为前言组；
+    // 各卷目录由 write_all 把该组注入到首位，保证术语表/人名表等处处可达。
+    let mut current: Option<Node> = if book.is_empty() {
+        Some(Node::default())
+    } else {
+        None
+    };
     let mut current_group_letter: Option<String> = None;
+    let mut seen_group = false;
     let mut listed: BTreeSet<String> = BTreeSet::new();
     let mut stack: Vec<(usize, Node)> = Vec::new();
 
     for line in summary_markdown.lines() {
         match parse_summary_line(line) {
             SummaryLine::Group(title) => {
+                seen_group = true;
                 if let Some(group) = current.take() {
                     groups.push(group);
                 }
-                // 分组标题若是单个字母/数字（## A），它同时决定本组归属卷。
+                // 分组标题若是单个字母/数字（## A），它同时决定本组归属卷，
+                // 并链接到该卷首页（/a/ 或 /en/a/），使全站目录可用。
                 current_group_letter = title
                     .trim()
                     .chars()
@@ -440,17 +458,31 @@ pub fn build_summary_toc(
                     .filter(|c| c.is_ascii_alphanumeric())
                     .map(|c| c.to_ascii_lowercase().to_string())
                     .filter(|_| title.trim().chars().count() == 1);
+                let href = current_group_letter
+                    .as_deref()
+                    .map(|letter| volume_href(lang, letter));
                 current = Some(Node {
                     title,
+                    href,
                     ..Node::default()
                 });
                 stack.clear();
             }
             SummaryLine::Page { title, href } => {
-                // 全站 SUMMARY：只收本卷条目；其余卷交给各自的 TOC 文件。
+                // SUMMARY 第一个 `##` 之前的条目是"前言"：结构上无卷属，
+                // 全站目录全收，各卷由 write_all 注入该组；其余条目按卷过滤。
                 let key = href_to_key(&href);
-                if let Some(k) = &key {
-                    if k.split('/').next() != Some(book) {
+                if !seen_group {
+                    if !book.is_empty() {
+                        // 前言条目由全站目录承载并注入各卷；记入 listed，
+                        // 避免在本卷再被"未列入目录"兜底重复一遍。
+                        if let Some(k) = &key {
+                            listed.insert(k.clone());
+                        }
+                        continue;
+                    }
+                } else if let Some(k) = &key {
+                    if book.is_empty() || k.split('/').next() != Some(book) {
                         continue;
                     }
                 }
@@ -516,7 +548,10 @@ pub fn build_summary_toc(
                         continue;
                     }
                 };
-                if slugs.iter().any(|s| page_volume(s).as_deref() != Some(book)) {
+                if slugs
+                    .iter()
+                    .any(|s| page_volume(s).as_deref() != Some(book))
+                {
                     continue;
                 }
                 let resolved = {
@@ -581,11 +616,13 @@ pub fn build_summary_toc(
         groups.push(group);
     }
 
-    // 兜底：本卷存在但两份目录都没列的页面（补充材料、根页等）。
-    let mut extra: Vec<&PageRef> = pages
-        .iter()
-        .filter(|p| !listed.contains(&p.key))
-        .collect();
+    // 兜底：本卷存在但两份目录都没列的页面（补充材料等）。
+    // 全站目录跨全部卷，不产生"未列入"组（否则会把所有卷页重复列一遍）。
+    let mut extra: Vec<&PageRef> = if book.is_empty() {
+        Vec::new()
+    } else {
+        pages.iter().filter(|p| !listed.contains(&p.key)).collect()
+    };
     if !extra.is_empty() {
         extra.sort_by(|a, b| a.key.cmp(&b.key));
         let children: Vec<Node> = extra.iter().map(|p| p.node()).collect();
@@ -617,8 +654,7 @@ pub fn build_catalog_toc(
     pages: &[PageRef],
 ) -> (Toc, BuildReport) {
     let mut report = BuildReport::default();
-    let page_by_key: BTreeMap<&str, &PageRef> =
-        pages.iter().map(|p| (p.key.as_str(), p)).collect();
+    let page_by_key: BTreeMap<&str, &PageRef> = pages.iter().map(|p| (p.key.as_str(), p)).collect();
     let outline = catalog_groups(catalog_markdown);
     let mut listed: BTreeSet<String> = BTreeSet::new();
 
@@ -663,10 +699,7 @@ pub fn build_catalog_toc(
         }
     }
 
-    let mut extra: Vec<&PageRef> = pages
-        .iter()
-        .filter(|p| !listed.contains(&p.key))
-        .collect();
+    let mut extra: Vec<&PageRef> = pages.iter().filter(|p| !listed.contains(&p.key)).collect();
     if !extra.is_empty() {
         extra.sort_by(|a, b| a.key.cmp(&b.key));
         let children: Vec<Node> = extra.iter().map(|p| p.node()).collect();
@@ -690,8 +723,6 @@ pub fn build_catalog_toc(
     (toc, report)
 }
 
-
-
 /// slug → 所在卷：首字符小写字母or数字；非 ASCII 归 `1`
 /// （与 builder 的字母目录布局一致）。
 fn page_volume(slug: &str) -> Option<String> {
@@ -702,6 +733,15 @@ fn page_volume(slug: &str) -> Option<String> {
         Some("1".to_string())
     } else {
         None
+    }
+}
+
+/// 卷首页 URL：与站点布局一致（默认语言在根，其余在 `/<lang>/` 下）。
+fn volume_href(lang: &str, letter: &str) -> String {
+    if lang == "zh" {
+        format!("/{letter}/")
+    } else {
+        format!("/{lang}/{letter}/")
     }
 }
 
@@ -783,16 +823,33 @@ mod tests {
 
     fn pages() -> Vec<PageRef> {
         vec![
-            PageRef { key: "a/alpha".into(), href: "/a/alpha/".into(), title: "阿尔法 Alpha".into() },
-            PageRef { key: "a/beta".into(), href: "/a/beta/".into(), title: "贝塔 Beta".into() },
-            PageRef { key: "a/gamma".into(), href: "/a/gamma/".into(), title: "伽马 Gamma".into() },
+            PageRef {
+                key: "a/alpha".into(),
+                href: "/a/alpha/".into(),
+                title: "阿尔法 Alpha".into(),
+            },
+            PageRef {
+                key: "a/beta".into(),
+                href: "/a/beta/".into(),
+                title: "贝塔 Beta".into(),
+            },
+            PageRef {
+                key: "a/gamma".into(),
+                href: "/a/gamma/".into(),
+                title: "伽马 Gamma".into(),
+            },
         ]
     }
 
     #[test]
     fn summary_groups_and_aliases() {
-        let summary = "## A\n\n* [阿尔法 Alpha](a/alpha.md)\n* \\*乙——见 Alpha\n* [贝塔 Beta](a/beta.md)\n";
-        let aliases = AliasIndex { by_text: BTreeMap::from([("alpha".to_string(), "alpha".to_string())]), by_title: BTreeMap::new(), by_ruling: BTreeMap::new() };
+        let summary =
+            "## A\n\n* [阿尔法 Alpha](a/alpha.md)\n* \\*乙——见 Alpha\n* [贝塔 Beta](a/beta.md)\n";
+        let aliases = AliasIndex {
+            by_text: BTreeMap::from([("alpha".to_string(), "alpha".to_string())]),
+            by_title: BTreeMap::new(),
+            by_ruling: BTreeMap::new(),
+        };
         let (toc, report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         assert_eq!(toc.version, 1);
         assert_eq!(toc.book, "a");
@@ -809,7 +866,11 @@ mod tests {
     #[test]
     fn unresolved_alias_stays_plain() {
         let summary = "## A\n\n* \\*甲——见查无此条\n";
-        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new(), by_ruling: BTreeMap::new() };
+        let aliases = AliasIndex {
+            by_text: BTreeMap::new(),
+            by_title: BTreeMap::new(),
+            by_ruling: BTreeMap::new(),
+        };
         let (toc, report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         let node = &toc.groups[0].children[0];
         assert!(node.href.is_none());
@@ -819,12 +880,54 @@ mod tests {
     #[test]
     fn missing_page_keeps_title_without_link() {
         let summary = "## A\n\n* [不存在](a/missing.md)\n";
-        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new(), by_ruling: BTreeMap::new() };
+        let aliases = AliasIndex {
+            by_text: BTreeMap::new(),
+            by_title: BTreeMap::new(),
+            by_ruling: BTreeMap::new(),
+        };
         let (toc, report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         let node = &toc.groups[0].children[0];
         assert_eq!(node.title, "不存在");
         assert!(node.href.is_none());
         assert_eq!(report.missing_pages, 1);
+    }
+
+    #[test]
+    fn preamble_groups_all_ungrouped_entries() {
+        // 第一个 `##` 之前的条目按结构归前言：包括根页与子目录页。
+        let summary = "* [术语表](shu-yu-biao.md)\n* [版权说明](qian-yan/ban-quan.md)\n\n## A\n\n* [阿尔法](a/alpha.md)\n";
+        let mut all = pages();
+        all.push(PageRef {
+            key: "shu-yu-biao".into(),
+            href: "/shu-yu-biao/".into(),
+            title: "术语表".into(),
+        });
+        all.push(PageRef {
+            key: "qian-yan/ban-quan".into(),
+            href: "/qian-yan/ban-quan/".into(),
+            title: "版权说明".into(),
+        });
+        let aliases = AliasIndex {
+            by_text: BTreeMap::new(),
+            by_title: BTreeMap::new(),
+            by_ruling: BTreeMap::new(),
+        };
+        let (toc, report) = build_summary_toc("", "zh", summary, &all, &aliases);
+        let pre = &toc.groups[0];
+        assert_eq!(pre.title, "");
+        let keys: Vec<&str> = pre
+            .children
+            .iter()
+            .filter_map(|n| n.key.as_deref())
+            .collect();
+        assert_eq!(keys, ["shu-yu-biao", "qian-yan/ban-quan"]);
+        // 全站目录不产生"未列入"组
+        assert!(!toc.groups.iter().any(|g| g.title == "未列入目录的页面"));
+        assert_eq!(report.extra_pages, 0);
+        // 各卷目录跳过前言，不计缺失
+        let (vol, vol_report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
+        assert_eq!(vol.groups[0].title, "A");
+        assert_eq!(vol_report.missing_pages, 0);
     }
 
     #[test]
@@ -847,7 +950,11 @@ mod tests {
     #[test]
     fn output_is_stable() {
         let summary = "## A\n\n* [阿尔法](a/alpha.md)\n";
-        let aliases = AliasIndex { by_text: BTreeMap::new(), by_title: BTreeMap::new(), by_ruling: BTreeMap::new() };
+        let aliases = AliasIndex {
+            by_text: BTreeMap::new(),
+            by_title: BTreeMap::new(),
+            by_ruling: BTreeMap::new(),
+        };
         let (toc, _) = build_summary_toc("a", "zh", summary, &pages(), &aliases);
         assert_eq!(to_json(&toc), to_json(&toc));
     }

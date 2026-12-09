@@ -34,17 +34,13 @@ key = "nav_home"
 path = "@/_index.md"
 labels = { zh = "首页", en = "Home" }
 
+# 顶栏只留阅读入口：目录切换在顶栏右侧的按钮（原版目录 ↔ 分类目录），
+# 不再重复放分类目录/原版中文目录两个链接。
 [[nav]]
-key = "nav_catalog"
-url = "/mu-lu-s/"
+key = "nav_persons"
+url = "/ren-ming-biao/"
 langs = ["zh"]
-labels = { zh = "分类目录" }
-
-[[nav]]
-key = "nav_summary"
-url = "/summary/"
-langs = ["zh"]
-labels = { zh = "原版中文目录" }
+labels = { zh = "人名表" }
 
 [[nav]]
 key = "nav_glossary"
