@@ -169,6 +169,9 @@ jobs:
           cargo run --locked --release --manifest-path builder/Cargo.toml -- \
             --docs docs --out content --static static
           zola build --minify
+          # 每页正文第一张图去掉 loading=lazy（Chrome Issues 的 LazyLoadImageIssue）；
+          # 其余图片保持懒加载，256 图的长页不受影响。
+          python3 tools/eager_first_image.py public
           pagefind --site public
           python3 tools/metrics.py
 
