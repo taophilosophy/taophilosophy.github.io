@@ -111,7 +111,7 @@ jobs:
       contents: read
     timeout-minutes: 60
     concurrency:
-      group: pages
+      group: pages-2
       cancel-in-progress: false
     if: >-
       ${{
@@ -233,7 +233,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     # 同一并发组：保证 Pages 发布串行，不叠跑。
     concurrency:
-      group: pages
+      group: pages-2
       cancel-in-progress: false
     if: ${{ always() && needs.build.result == 'success' }}
     steps:
