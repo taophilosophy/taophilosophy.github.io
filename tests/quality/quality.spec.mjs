@@ -55,6 +55,18 @@ test("search: Pagefind opens and returns demo text", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("search: 截断回退不冒充命中（xxxx）", async ({ page }) => {
+  const { errors } = track(page);
+  await page.goto("/");
+  await page.locator("[data-search-open]").first().click();
+  await page.locator("[data-search-input]").fill("xxxx");
+  await expect(page.locator("[data-search-results] .sep-search-empty")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.locator("[data-search-results] .sep-search-result")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("nav screen: focus stays inside, Escape returns to toggle", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/demo/entry/");
