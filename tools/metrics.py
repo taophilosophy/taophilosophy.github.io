@@ -3,7 +3,8 @@
 
 指标与限值沿用原 Node 版本：
   public_mb / html_mb / en_p95_kb / other_p95_kb / max_html_kb /
-  fonts_css_gzip_kb / css_gzip_kb / js_gzip_kb / mathjax_gzip_kb / sre_worker_gzip_kb。
+  fonts_css_gzip_kb / css_gzip_kb / js_gzip_kb / mathjax_gzip_kb /
+  mathjax_fonts_gzip_kb / sre_worker_gzip_kb。
 超限即退出 1；成功写 `public/metrics.json` 供部署后审计。
 
 用法：python3 tools/metrics.py [--public public] [--theme themes/zola-sep]
@@ -26,6 +27,7 @@ LIMITS = {
     "css_gzip_kb": 90,
     "js_gzip_kb": 30,
     "mathjax_gzip_kb": 700,
+    "mathjax_fonts_gzip_kb": 3600,
     "sre_worker_gzip_kb": 220,
 }
 
@@ -109,6 +111,15 @@ def main(argv: list[str]) -> int:
     fonts_css = [css_dir / "fonts.css"] if (css_dir / "fonts.css").is_file() else []
     mathjax_file = theme_static / "mathjax" / "tex-svg.js"
     sre_worker = theme_static / "mathjax" / "sre" / "speech-worker.js"
+    # MathJax 4 的动态字形分片（自托管，替代 CDN）：整包体积计入预算。
+    font_pkg = theme_static / "mathjax" / "fonts" / "mathjax-newcm-font"
+    font_files = (
+        [font_pkg / "package.json", font_pkg / "svg.js"]
+        + sorted((font_pkg / "svg" / "dynamic").glob("*.js"))
+        if font_pkg.is_dir()
+        else []
+    )
+    font_files = [p for p in font_files if p.is_file()]
 
     metrics = {
         "public_mb": mb(total),
@@ -121,6 +132,7 @@ def main(argv: list[str]) -> int:
         "css_gzip_kb": kb(sum(gzip_size(p) for p in css_files)),
         "js_gzip_kb": kb(sum(gzip_size(p) for p in js_files)),
         "mathjax_gzip_kb": kb(gzip_size(mathjax_file) if mathjax_file.is_file() else 0),
+        "mathjax_fonts_gzip_kb": kb(sum(gzip_size(p) for p in font_files)),
         "sre_worker_gzip_kb": kb(gzip_size(sre_worker) if sre_worker.is_file() else 0),
     }
 
