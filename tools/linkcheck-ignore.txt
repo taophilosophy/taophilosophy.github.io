@@ -9,3 +9,13 @@
 # `en/` 镜像忠实照录，故在站点层显式豁免。其余 16 处同类断锚已由 builder 继承上游
 # 标题 id 修复（壳仓 2026-12-08），见内容仓 specs/073 results/shell-ci-anchor-fix.md。
 /en/c/computational-complexity/|/en/r/recursive-functions/#1.6
+# 上游自身死锚（2026-12-13 联网复核）：phil-multimodallogic 的 appendix.html 现网仍写
+# `../logic-classical/#2`，而 logic-classical 全页无 `2` 锚点；§2 “Language” 的实际 id
+# 是 `Lan`，链接文字 “first-order predicate language” 亦对应 §2。html/ 冻结、en/ 忠实
+# 照录（A2.3b 本地化后由外链变站内链才被查见），故站点层显式豁免；勘误见内容仓
+# baseline/en-errata/en-errata.md §二十六。
+/en/p/phil-multimodallogic-appendix/|/en/l/logic-classical/#2
+# 上游自身死锚（2026-12-13 联网复核）：possibilism-actualism 的 notes.html 现网仍写
+# `https://plato.stanford.edu/entries/logic-classical/#Sema`，而目标页 §4 “Semantics”
+# 的实际 id 是 `Sem`，全页无 `Sema`。同上：html/ 冻结、en/ 忠实，站点层豁免并留证。
+/en/p/possibilism-actualism/|/en/l/logic-classical/#Sema
