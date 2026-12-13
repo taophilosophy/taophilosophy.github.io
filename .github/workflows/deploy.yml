@@ -177,7 +177,7 @@ jobs:
 
       - name: 站内链接与锚点检查
         run: |
-          python3 themes/zola-sep/scripts/check-site.py sep-site.toml
+          cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- check-site sep-site.toml
           zola check --skip-external-links
           python3 tools/linkcheck.py public
 

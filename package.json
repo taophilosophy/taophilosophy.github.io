@@ -10,7 +10,7 @@
   "description": "构建壳：docs/ 为 SEP-CN 子模块；Zola + Rust 构建器 + Pagefind（Bun 仅用于浏览器 QA）",
   "scripts": {
     "serve": "zola serve",
-    "check": "python3 themes/zola-sep/scripts/check-site.py sep-site.toml && zola check --skip-external-links && python3 tools/linkcheck.py public",
+    "check": "cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- check-site sep-site.toml && zola check --skip-external-links && python3 tools/linkcheck.py public",
     "check:zola": "zola check --skip-external-links",
     "check:links": "python3 tools/linkcheck.py public",
     "test:builder": "cargo test --locked --manifest-path builder/Cargo.toml",
