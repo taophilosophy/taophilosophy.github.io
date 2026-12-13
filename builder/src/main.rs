@@ -745,7 +745,7 @@ fn walk_dir(
         } else {
             UpstreamAnchors::default()
         };
-        let body = strip_leading_h1(body);
+        let body = strip_leading_h1(body, &raw_title);
         let authors = ver.as_ref().map(|v| v.authors.as_slice()).unwrap_or(&[]);
         let body = strip_leading_meta(body, authors, lang);
         let body = clean_annotated_headings(body, lang);
@@ -865,6 +865,9 @@ fn write_toc_files(docs: &Path, out: &Path, _static_dir: &Path) -> Result<(), St
         &catalog_markdown,
         &aliases,
     )?;
+    // 分类目录页跨全部卷，按卷目录没有它的位置：按正文 H1 分类生成它自己的
+    // per-doc 目录（锚点直达页内各分类）。
+    toc_build::write_catalog_page_toc(out, "zh", "mu-lu-s")?;
     let (en, en_roots) = toc_build::collect_pages(out, "en")?;
     toc_build::write_all(
         out,
@@ -1101,17 +1104,41 @@ fn first_h1(body: &str) -> Option<String> {
     })
 }
 
-/// 去掉正文首个一级标题。题名由 front matter 与题区统一渲染，正文 H1 只重复
-/// 标题并污染 Pagefind 摘要；首页 H1 走 write_homepage，不经过这里。
-fn strip_leading_h1(body: &str) -> &str {
+/// 标题比较键：去掉显式锚点 `{#id}` 与反斜杠转义。
+///
+/// SUMMARY 的标题会把方括号写成 `\[`，正文 H1 写的是 `[`；不归一化就会把
+/// 同一标题判成两回事。反斜杠在标题里没有语义，统一剥掉。
+fn comparable_heading(text: &str) -> String {
+    let mut text = text.trim();
+    if text.ends_with('}') {
+        if let Some(pos) = text.rfind("{#") {
+            text = text[..pos].trim_end();
+        }
+    }
+    text.chars().filter(|c| *c != '\\').collect()
+}
+
+/// 去掉与页面标题重复的正文首个一级标题。题名由 front matter 与题区统一渲染，
+/// 正文 H1 只重复标题并污染 Pagefind 摘要；首页 H1 走 write_homepage，不经过这里。
+///
+/// 只在首个 H1 **就是页面标题**时剥除。标题来自 SUMMARY 而正文首个 H1 是真实
+/// 章节时（分类目录页：标题“分类目录”，正文 `# 前言`）必须保留，否则丢章节
+/// 标题与它的页内锚点。
+fn strip_leading_h1<'a>(body: &'a str, title: &str) -> &'a str {
+    let expected = comparable_heading(title);
+    if expected.is_empty() {
+        return body;
+    }
     let mut offset = 0;
     for line in body.split_inclusive('\n') {
         if line.trim().is_empty() {
             offset += line.len();
             continue;
         }
-        if line.starts_with("# ") {
-            return &body[offset + line.len()..];
+        if let Some(rest) = line.strip_prefix("# ") {
+            if comparable_heading(rest) == expected {
+                return &body[offset + line.len()..];
+            }
         }
         break;
     }
@@ -1642,12 +1669,33 @@ mod strip_h1_tests {
     use super::strip_leading_h1;
     #[test]
     fn strips_only_column_zero_leading_h1() {
-        assert_eq!(strip_leading_h1("# Title\n\nBody\n"), "\nBody\n");
-        assert_eq!(strip_leading_h1("\n# Title\nBody\n"), "Body\n");
-        assert_eq!(strip_leading_h1("    # code\nBody\n"), "    # code\nBody\n");
-        assert_eq!(strip_leading_h1("Intro\n# Later\n"), "Intro\n# Later\n");
-        assert_eq!(strip_leading_h1("# Title"), "");
-        assert_eq!(strip_leading_h1(""), "");
+        assert_eq!(strip_leading_h1("# Title\n\nBody\n", "Title"), "\nBody\n");
+        assert_eq!(strip_leading_h1("\n# Title\nBody\n", "Title"), "Body\n");
+        assert_eq!(
+            strip_leading_h1("    # code\nBody\n", "Title"),
+            "    # code\nBody\n"
+        );
+        assert_eq!(strip_leading_h1("Intro\n# Later\n", "Title"), "Intro\n# Later\n");
+        assert_eq!(strip_leading_h1("# Title", "Title"), "");
+        assert_eq!(strip_leading_h1("", "Title"), "");
+    }
+
+    #[test]
+    fn keeps_leading_h1_that_differs_from_summary_title() {
+        // 分类目录页：标题来自 SUMMARY（分类目录），正文首个 H1 是“前言”。
+        assert_eq!(
+            strip_leading_h1("# 前言\n\n* [日志](x.md)\n", "分类目录"),
+            "# 前言\n\n* [日志](x.md)\n"
+        );
+    }
+
+    #[test]
+    fn compares_after_unescaping_and_ignoring_anchor_ids() {
+        assert_eq!(
+            strip_leading_h1("# 库萨的尼古拉 [Nicolas of Cusa]\nBody\n", r"库萨的尼古拉 \[Nicolas of Cusa\]"),
+            "Body\n"
+        );
+        assert_eq!(strip_leading_h1("# 前言 {#前言}\nBody\n", "前言"), "Body\n");
     }
 }
 

@@ -246,6 +246,108 @@ fn write_toc(out: &Path, name: &str, toc: &Toc) -> Result<(), String> {
     fs::write(&path, toc::to_json(toc)).map_err(|e| format!("写 {} 失败: {e}", path.display()))
 }
 
+/// 分类目录页（`mu-lu-s`）自己的侧栏目录：正文 H1 分类 → 页内锚点。
+///
+/// 该页跨全部卷，按卷生成的 `toc.catalog.*.json` 没有它的位置；而它的正文
+/// 结构本身就是分类树（H1 是顶层分类）。这里只取 H1，写成一份 per-doc 的
+/// `toc.doc.<doc_key>.<lang>.json`：主题按文档目录直出，条目链接为
+/// `#<页内锚点>`，随页面滚动高亮当前分类。正文没有 H1 时不写文件，回退
+/// 主题原有的全站目录。
+pub fn write_catalog_page_toc(out: &Path, lang: &str, doc_key: &str) -> Result<(), String> {
+    let file = if lang == DEFAULT_LANGUAGE {
+        format!("{doc_key}.md")
+    } else {
+        format!("{doc_key}.{lang}.md")
+    };
+    let path = out.join(&file);
+    if !path.is_file() {
+        return Ok(());
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("读 {} 失败: {e}", path.display()))?;
+    let body = strip_staged_front_matter(&text);
+    let items = catalog_h1_items(body, doc_key);
+    if items.is_empty() {
+        return Ok(());
+    }
+    let toc = Toc {
+        version: toc::TOC_VERSION,
+        book: doc_key.to_string(),
+        title: read_title(&path),
+        // 空标题顶层分组：主题直接平铺子项，不渲染分组头。
+        groups: vec![toc::Node {
+            title: String::new(),
+            children: items,
+            ..toc::Node::default()
+        }],
+    };
+    write_toc(out, &format!("toc.doc.{doc_key}.{lang}.json"), &toc)
+}
+
+/// 去掉构建器自己写的 TOML front matter。
+fn strip_staged_front_matter(text: &str) -> &str {
+    let Some(rest) = text.strip_prefix("+++") else {
+        return text;
+    };
+    let Some(pos) = rest.find("\n+++") else {
+        return text;
+    };
+    let after = &rest[pos + 4..];
+    after.strip_prefix('\n').unwrap_or(after)
+}
+
+/// 收集正文 H1 分类（跳过代码块），每个标题取显式锚点或按标题 slug 兜底。
+fn catalog_h1_items(body: &str, doc_key: &str) -> Vec<toc::Node> {
+    let mut items = Vec::new();
+    let mut in_fence = false;
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("# ") else {
+            continue;
+        };
+        let (title, explicit) = split_heading_anchor(rest);
+        if title.is_empty() {
+            continue;
+        }
+        let anchor = match explicit {
+            Some(id) => id.to_string(),
+            None => crate::heading_slug(title),
+        };
+        if anchor.is_empty() {
+            continue;
+        }
+        let key = format!("{doc_key}#{anchor}");
+        items.push(toc::Node {
+            title: title.to_string(),
+            href: Some(format!("#{anchor}")),
+            key: Some(key.clone()),
+            keys: vec![key],
+            ..toc::Node::default()
+        });
+    }
+    items
+}
+
+/// 标题 → (文字, 显式锚点)；识别构建器注入的尾部 `{#id}`。
+fn split_heading_anchor(text: &str) -> (&str, Option<&str>) {
+    let text = text.trim_end();
+    if text.ends_with('}') {
+        if let Some(pos) = text.rfind("{#") {
+            let id = &text[pos + 2..text.len() - 1];
+            if !id.is_empty() && !id.chars().any(char::is_whitespace) {
+                return (text[..pos].trim_end(), Some(id));
+            }
+        }
+    }
+    (text, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +374,53 @@ mod tests {
         assert!(!safe_volume("a/b"));
         assert!(!safe_volume("a\\b"));
         assert!(!safe_volume("a\nb"));
+    }
+
+    #[test]
+    fn splits_explicit_anchor() {
+        assert_eq!(split_heading_anchor("关于 {#关于}"), ("关于", Some("关于")));
+        assert_eq!(
+            split_heading_anchor("科学、逻辑与数学 {#科学逻辑与数学}"),
+            ("科学、逻辑与数学", Some("科学逻辑与数学"))
+        );
+        assert_eq!(split_heading_anchor("无锚点"), ("无锚点", None));
+        assert_eq!(split_heading_anchor("坏锚点 {#}"), ("坏锚点 {#}", None));
+    }
+
+    #[test]
+    fn catalog_page_items_are_h1_anchors() {
+        let body = "* [日志](qian-yan/a.md)\n\n# 前言 {#前言}\n\n* [术语表](shu-yu-biao.md)\n\n## 不是 H1\n\n# 关于 {#关于}\n";
+        let items = catalog_h1_items(body, "mu-lu-s");
+        let titles: Vec<_> = items.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, ["前言", "关于"]);
+        assert_eq!(items[0].href.as_deref(), Some("#前言"));
+        assert_eq!(items[0].key.as_deref(), Some("mu-lu-s#前言"));
+        assert_eq!(items[1].keys, ["mu-lu-s#关于"]);
+    }
+
+    #[test]
+    fn catalog_page_items_skip_fenced_headings() {
+        let body = "# 真分类 {#真分类}\n\n```\n# 假标题 {#假标题}\n```\n";
+        let items = catalog_h1_items(body, "mu-lu-s");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "真分类");
+    }
+
+    #[test]
+    fn catalog_page_toc_round_trips() {
+        let dir = std::env::temp_dir().join(format!("sep-cat-page-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("mu-lu-s.md"),
+            "+++\ntitle = \"分类目录\"\n+++\n\n# 前言 {#前言}\n\n* [术语表](x.md)\n",
+        )
+        .unwrap();
+        write_catalog_page_toc(&dir, "zh", "mu-lu-s").unwrap();
+        let raw = fs::read_to_string(dir.join("toc.doc.mu-lu-s.zh.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(value["title"], "分类目录");
+        assert_eq!(value["groups"][0]["children"][0]["href"], "#前言");
+        assert_eq!(value["groups"][0]["children"][0]["key"], "mu-lu-s#前言");
+        fs::remove_dir_all(&dir).ok();
     }
 }
