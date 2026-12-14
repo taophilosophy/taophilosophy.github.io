@@ -14,6 +14,7 @@
     "check:zola": "zola check --skip-external-links",
     "check:links": "cargo run --locked --manifest-path builder/Cargo.toml --bin sep-site-tools -- linkcheck public",
     "test:builder": "cargo test --locked --manifest-path builder/Cargo.toml",
+    "pretest:quality": "bash tests/quality/build-demo.sh",
     "test:quality": "playwright test --config tests/quality/playwright.config.mjs"
   },
   "devDependencies": {
