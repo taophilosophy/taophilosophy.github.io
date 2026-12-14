@@ -3,16 +3,16 @@
   "private": true,
   "type": "module",
   "license": "BSD-2-Clause",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "engines": {
-    "bun": ">=1.4.0"
+    "bun": ">=1.4.5"
   },
   "description": "构建壳：docs/ 为 SEP-CN 子模块；Zola + Rust 构建器 + Pagefind（Bun 仅用于浏览器 QA）",
   "scripts": {
     "serve": "zola serve",
-    "check": "cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- check-site sep-site.toml && zola check --skip-external-links && python3 tools/linkcheck.py public",
+    "check": "cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- check-site sep-site.toml && zola check --skip-external-links && cargo run --locked --manifest-path builder/Cargo.toml --bin sep-site-tools -- linkcheck public",
     "check:zola": "zola check --skip-external-links",
-    "check:links": "python3 tools/linkcheck.py public",
+    "check:links": "cargo run --locked --manifest-path builder/Cargo.toml --bin sep-site-tools -- linkcheck public",
     "test:builder": "cargo test --locked --manifest-path builder/Cargo.toml",
     "test:quality": "playwright test --config tests/quality/playwright.config.mjs"
   },

@@ -171,15 +171,15 @@ jobs:
           zola build --minify
           # 每页正文第一张图去掉 loading=lazy（Chrome Issues 的 LazyLoadImageIssue）；
           # 其余图片保持懒加载，256 图的长页不受影响。
-          python3 tools/eager_first_image.py public
+          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- eager-first-image public
           pagefind --site public
-          python3 tools/metrics.py
+          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- metrics
 
       - name: 站内链接与锚点检查
         run: |
           cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- check-site sep-site.toml
           zola check --skip-external-links
-          python3 tools/linkcheck.py public
+          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- linkcheck public
 
       - name: 渲染残留扫描（G29；073-C1，zh 硬门）
         # 只对中文成品硬拦：裸 ** / 字面 [^ / ]( 链接残留 / 数学哨兵 @@M。
