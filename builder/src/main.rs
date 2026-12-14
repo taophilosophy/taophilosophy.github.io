@@ -1675,7 +1675,10 @@ mod strip_h1_tests {
             strip_leading_h1("    # code\nBody\n", "Title"),
             "    # code\nBody\n"
         );
-        assert_eq!(strip_leading_h1("Intro\n# Later\n", "Title"), "Intro\n# Later\n");
+        assert_eq!(
+            strip_leading_h1("Intro\n# Later\n", "Title"),
+            "Intro\n# Later\n"
+        );
         assert_eq!(strip_leading_h1("# Title", "Title"), "");
         assert_eq!(strip_leading_h1("", "Title"), "");
     }
@@ -1692,7 +1695,10 @@ mod strip_h1_tests {
     #[test]
     fn compares_after_unescaping_and_ignoring_anchor_ids() {
         assert_eq!(
-            strip_leading_h1("# 库萨的尼古拉 [Nicolas of Cusa]\nBody\n", r"库萨的尼古拉 \[Nicolas of Cusa\]"),
+            strip_leading_h1(
+                "# 库萨的尼古拉 [Nicolas of Cusa]\nBody\n",
+                r"库萨的尼古拉 \[Nicolas of Cusa\]"
+            ),
             "Body\n"
         );
         assert_eq!(strip_leading_h1("# 前言 {#前言}\nBody\n", "前言"), "Body\n");
