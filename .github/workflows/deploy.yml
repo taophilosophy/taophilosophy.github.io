@@ -166,7 +166,7 @@ jobs:
 
       - name: 构建（Rust 构建器 → Zola → Pagefind → 预算）
         run: |
-          cargo run --locked --release --manifest-path builder/Cargo.toml -- \
+          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-builder -- \
             --docs docs --out content --static static
           zola build --minify
           # 每页正文第一张图去掉 loading=lazy（Chrome Issues 的 LazyLoadImageIssue）；
