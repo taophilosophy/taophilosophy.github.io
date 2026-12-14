@@ -31,7 +31,7 @@ jobs:
         run: git submodule update --init --depth 1 themes/zola-sep
 
       - name: 安装 Zola 0.23.6
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: zola@0.23.6
 
