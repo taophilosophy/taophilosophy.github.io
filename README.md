@@ -25,45 +25,57 @@ docs/（子模块） ──► builder（Rust） ──► content/ + static/
 
 ## 本地构建
 
-前置：Bun ≥ 1.4、Rust stable、Zola 0.23.6（二进制需在 `PATH`）。
+前置：Bun ≥ 1.4.5（仅浏览器 QA 与安装 Playwright）、Rust stable、Zola 0.23.6（二进制需在 `PATH`）、Pagefind（`node_modules/.bin/pagefind`）与 `cargo-llvm-cov`（仅覆盖率）。
 
 ```sh
 git clone --recurse-submodules https://github.com/taophilosophy/taophilosophy.github.io
 cd taophilosophy.github.io
 bun install
-bun run build        # builder → zola build → pagefind → 侧栏片段 → 预算 metrics
+cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-builder -- \
+  --docs docs --out content --static static
+zola build --minify
+cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- eager-first-image public
+./node_modules/.bin/pagefind --site public
+cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- metrics
 bun run check        # sep-site.toml 契约 + zola check + 站内链接
 bun run serve        # zola serve，本地预览
 ```
 
-`bun run build` 的各段可单独跑：
+构建链按步拆开（与 `.github/workflows/deploy.yml` 同口径）：
 
 ```sh
-bun run build:content   # cargo run --locked --release --manifest-path builder/Cargo.toml
-bun run build:site      # zola build --minify
-bun run build:search    # pagefind --site public
-bun run build:nav       # 从首页抽取 /nav/<lang>.html
-bun run build:metrics   # 产物预算与 build-info（超限失败）
-bun run test:builder    # cargo test --locked（路径边界、数学契约）
+# 1 内容暂存（docs/ → content/ 与 static/）
+cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-builder -- \
+  --docs docs --out content --static static
+# 2 渲染
+zola build --minify
+# 3 首屏图片去 loading=lazy（Chrome LazyLoadImageIssue）
+cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- eager-first-image public
+# 4 Pagefind 索引
+./node_modules/.bin/pagefind --site public
+# 5 产物体积预算与 metrics.json（超限退出 1）
+cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- metrics
+# 6 构建器单测（路径边界、数学契约、目录）
+bun run test:builder
 ```
 
 浏览器质量测试在 `tests/quality/`，由 `.github/workflows/quality.yml` 在 push/PR 上运行：
 CSP 违规、MathJax 两条契约、Pagefind、导航屏焦点陷阱、3 宽×2 主题布局、axe 与零外联。
 
 ```sh
-bun run test:quality    # Playwright；需先构建主题 demo 并生成 Pagefind 索引
+bun run test:quality    # Playwright；pretest:quality 自动重建主题 demo（本地 base_url）并生成 Pagefind 索引
 ```
 
 ## 部署
 
 `.github/workflows/deploy.yml`：
 
-- `schedule`（:07/:37）把 `docs` 与 `themes/zola-sep` 一起拉到上游最新；任一指针有变才构建。
+- `schedule`（UTC 00:17／06:17／12:17／18:17，每日 4 拍）开窗口，窗口内 `tools/poll-upstream.sh` 每 5 分钟轮询 `docs` 与 `themes/zola-sep`；任一指针有变才构建。
 - `workflow_dispatch` 的 `sync_docs=true` 手动拉取并部署；`false` 按当前指针重放。
-- 构建链：Bun 安装依赖 → `cargo test` → Rust builder → Zola → `zola check` → Pagefind →
-  侧栏片段 → 预算 metrics → `upload-pages-artifact` → `deploy-pages`。
+- 构建链：Rust builder → Zola → `sep-site-tools eager-first-image` → Pagefind → `sep-site-tools metrics` →
+  `zola check` → `sep-site-tools linkcheck` → `upload-pages-artifact` → `deploy-pages`。
 - 部署工作流按 job 收权限：`sync` 才要 `contents: write`，`build` 只读，`deploy` 只要
-  `pages: write`＋`id-token: write`；Bun 钉 `1.4.4`，Zola 钉 `0.23.6`。
+  `pages: write`＋`id-token: write`；Zola 钉 `0.23.6`，Pagefind 钉 `1.6.0`（SHA-256 钉值），Bun 只用于浏览器 QA。
 
 ## 内容布局（GitBook 兼容）
 

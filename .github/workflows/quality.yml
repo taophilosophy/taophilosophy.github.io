@@ -3,7 +3,7 @@ name: quality
 # 浏览器级质量测试（CSP／MathJax／搜索／导航屏／布局／axe／零外联）。
 #
 # 2026-12-09 用户裁定：**测试允许 Bun**。构建与部署链已去 Bun
-# （builder/Zola/Pagefind/预算均为 Rust 或 Python），Bun + Playwright
+# （builder/Zola/Pagefind/预算/链接检查均为 Rust），Bun + Playwright
 # 只用于浏览器 QA，不进入部署路径。
 #
 # 该工作流依赖 package.json 中的 @playwright/test 与 @axe-core/playwright，
@@ -51,13 +51,8 @@ jobs:
       - name: 安装 Chromium
         run: ./node_modules/.bin/playwright install --with-deps chromium
 
-      - name: 构建主题 demo（本地 base_url）
-        run: cd themes/zola-sep && zola build --base-url http://127.0.0.1:4173/
-
-      - name: 生成 Pagefind 索引
-        run: ./node_modules/.bin/pagefind --site themes/zola-sep/public
-
       - name: 浏览器质量测试（CSP／MathJax／搜索／导航屏／布局／axe／零外联）
+        # pretest:quality（tests/quality/build-demo.sh）先重建主题 demo（本地 base_url）与 Pagefind 索引。
         run: bun run test:quality
 
       - name: 构建器测试（路径边界／数学契约／目录生成）
