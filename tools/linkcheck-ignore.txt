@@ -19,3 +19,34 @@
 # `https://plato.stanford.edu/entries/logic-classical/#Sema`，而目标页 §4 “Semantics”
 # 的实际 id 是 `Sem`，全页无 `Sema`。同上：html/ 冻结、en/ 忠实，站点层豁免并留证。
 /en/p/possibilism-actualism/|/en/l/logic-classical/#Sema
+# 上游自身死锚 25 条（2026-12-18／19 逐条回源与现网复核；073-A1 复核整改）。
+# 来源为上游 HTML 原文 href 携带的旧 fragment，目标页在冻结 html/ 与 SEP 现网均无对应
+# id（如 buridan#3 实际为 Lan、logic-classical#4 实际为 Sem、david-lewis#5 实际为
+# HumeSupe）；`html/` 冻结、`en/` 忠实照录，不猜改链接。逐条登记见内容仓
+# baseline/en-errata/en-errata.md §二十七与 specs/073-residual-consolidation/results/
+# linkcheck-ignore-audit-2026-12-19.tsv。以下每条一因、精确匹配。
+/en/a/analysis-s3/|/en/b/buridan/#3
+/en/a/arabic-islamic-natural/|/en/c/cosmological-argument/#KalaCosmArgu
+/en/a/aristotle-natphil/|/en/a/aristotle-psychology/#6
+/en/c/causation-counterfactual/|/en/c/counterfactuals/#BayeNetwStruEquaCausMode
+/en/d/depiction/|/en/g/grice/#Mea
+/en/d/depiction/|/en/r/reference/#HybThe
+/en/d/depiction/|/en/s/science-theory-observation/#HowObsEviMigTheLad
+/en/d/dynamic-epistemic-appendix-l-probability/|/en/l/logic-probability/#ExpProProWitLinCom
+/en/e/ethics-manipulation/|/en/r/respect/#KanAccResForPer
+/en/e/experimental-aesthetics/|/en/e/experimental-philosophy/#DefePrivIntuRathThanThosOrdiExpePart
+/en/f/feminism-law/|/en/f/feminist-sex-markets/#ShouSomeSexMarkProh
+/en/i/ibn-rushd/|/en/o/olivi/#SouBod
+/en/i/ibn-sina-natural/|/en/a/arabic-islamic-natural/#CriAtoMinNat
+/en/i/ibn-sina-natural/|/en/a/arabic-islamic-natural/#InfCon
+/en/i/imaginative-resistance/|/en/i/imagination/#ImagSupp
+/en/l/legal-punishment/|/en/c/criminal-law/#CriPubWro
+/en/m/material-constitution/|/en/i/identity/#8
+/en/m/metaphysical-explanation/|/en/e/essential-accidental/#SuspAbouModeEsse
+/en/m/moral-cognitivism-embedding-problem-responses/|/en/f/fictionalism/#OldProNewBot
+/en/n/natural-properties/|/en/d/david-lewis/#5
+/en/p/possible-worlds/|/en/l/logic-classical/#4
+/en/p/possible-worlds/|/en/p/properties-emergent/#OntEme
+/en/r/reduction-biology/|/en/b/biology-developmental/#NorStaPhePla
+/en/r/reduction-biology/|/en/s/scientific-reduction/#ModSciRedMin
+/en/t/two-dimensional-semantics-objections-2d/|/en/e/experimental-philosophy/#ArguDive

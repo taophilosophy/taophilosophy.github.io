@@ -1662,6 +1662,58 @@ mod upstream_anchor_tests {
         );
         assert_eq!(anchor_key(r"\(x\) Theory"), "xtheory");
     }
+
+    #[test]
+    fn matches_math_bibliography_and_block_anchors() {
+        let dir = std::env::temp_dir().join(format!(
+            "sep-up-anchor-loosen-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(dir.join("html/loose")).unwrap();
+        std::fs::write(
+            dir.join("html/loose/index.html"),
+            r#"<html><body>
+<h2 id="BeyoAritSubsBZ2">5. Beyond Arithmetic: Subsystems of \(\bZ_2\)</h2>
+<h2 id="Bib">Bibliography</h2>
+<p id="PropPhilIssu">
+Some have suggested that philosophers need not be interested in property in these ways.
+</p>
+<div class="indent" id="postthm">
+<p><strong>Proposition 3.4</strong> (Post 1944): \(A\) is computable if and only if \(A\) and \(\overline{A}\) are both computably enumerable.</p>
+</div>
+</body></html>"#,
+        )
+        .unwrap();
+        let mut up = upstream_anchors(&dir, "loose", "index");
+        let mut ids = HashMap::new();
+        let got = heading_with_id(
+            "## 5. Beyond Arithmetic: Subsystems of $\\mathbf{Z}_2$",
+            &mut ids,
+            &mut up,
+        )
+        .unwrap();
+        assert!(got.contains("{#BeyoAritSubsBZ2}"), "{got}");
+        let got = heading_with_id("## References（引用注释）", &mut ids, &mut up).unwrap();
+        assert!(got.contains("{#Bib}"), "{got}");
+        assert_eq!(
+            up.take_block(
+                "Some have suggested that philosophers need not be interested in property in these ways. John Rawls argued"
+            )
+            .as_deref(),
+            Some("PropPhilIssu")
+        );
+        assert_eq!(
+            up.take_block(
+                "**Proposition 3.4** (Post 1944)[^post-1944]: $A$ is computable if and only if $A$ and $\\overline{A}$ are both computably enumerable."
+            )
+            .as_deref(),
+            Some("postthm")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
@@ -1921,8 +1973,11 @@ fn heading_with_id(
     // 上游 SEP 的 HTML 标题自带短 id（`id="KolmCompRand"`，或旧式
     // `<h2><a name="2">`）。正文里的跨页链接按这些 id 写死，而按标题文字
     // 生成的 slug 与之不同——不继承即断锚（web 上 17 处死锚，2026-12-08）。
-    // 对齐按标题文字键（剥标签/实体、只留 ASCII 字母数字小写）顺序游标进行。
+    // 对齐按标题文字键（剥标签/实体、只留 ASCII 字母数字小写）顺序游标进行；
+    // 数学命令/本地化标题等键差走 loose 键兜底。
     let id = if let Some(id) = upstream.take(&plain) {
+        id
+    } else if let Some(id) = upstream.take_loose(&plain) {
         id
     } else {
         let base = heading_slug(&plain);
@@ -1954,9 +2009,18 @@ fn heading_with_id(
 /// 逐行喂入 Markdown 标题，按标题文字键匹配并消费，匹配不上就回退到按文字
 /// 生成的 slug。这样跨页链接里的旧锚点（`#VariCons`、`#2`）能落到对得上
 /// 的标题上，而不必改写 `en/` 镜像或冻结的 `html/`。
+struct HeadingAnchor {
+    key: String,
+    loose: String,
+    id: String,
+}
+
 #[derive(Default)]
 struct UpstreamAnchors {
-    items: Vec<(String, String)>,
+    items: Vec<HeadingAnchor>,
+    /// 非标题块锚点：`(正文键前缀, 上游 id)`，如 `<p id="PropPhilIssu">`、
+    /// `<div class="indent" id="postthm">`。
+    blocks: Vec<(String, String)>,
     cursor: usize,
 }
 
@@ -1966,11 +2030,78 @@ impl UpstreamAnchors {
         if key.is_empty() {
             return None;
         }
-        let found = (self.cursor..self.items.len()).find(|&i| self.items[i].0 == key)?;
-        let id = self.items[found].1.clone();
+        let found = (self.cursor..self.items.len()).find(|&i| self.items[i].key == key)?;
+        let id = self.items[found].id.clone();
         self.cursor = found + 1;
         Some(id)
     }
+
+    /// 宽松兜底：剥离 TeX 命令名（`\(\bZ_2\)` ↔ `$\mathbf{Z}_2$`），并容忍
+    /// 本地化的 References（引用注释）↔ 上游 Bibliography。
+    fn take_loose(&mut self, plain: &str) -> Option<String> {
+        let loose = loose_key(plain);
+        if loose.is_empty() {
+            return None;
+        }
+        let found = (self.cursor..self.items.len()).find(|&i| {
+            let k = &self.items[i].loose;
+            k == &loose
+                || (loose == "references" && k == "bibliography")
+                || (loose == "bibliography" && k == "references")
+        })?;
+        let id = self.items[found].id.clone();
+        self.cursor = found + 1;
+        Some(id)
+    }
+
+    fn take_block(&mut self, line: &str) -> Option<String> {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty()
+            || trimmed.starts_with('#')
+            || trimmed.starts_with("[^")
+            || trimmed.starts_with("```")
+            || trimmed.starts_with("~~~")
+        {
+            return None;
+        }
+        let plain = plain_heading(trimmed);
+        let key = loose_key(&plain);
+        if key.is_empty() {
+            return None;
+        }
+        let (prefix, id) = self
+            .blocks
+            .iter()
+            .find(|(prefix, _)| !prefix.is_empty() && key.starts_with(prefix.as_str()))?;
+        let id = id.clone();
+        let _ = prefix;
+        Some(id)
+    }
+}
+
+/// 剥除 TeX 控制词（`\mathbf`、`\b`、`\overline` 等）后再做标题目录键归一。
+fn loose_key(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut cleaned = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' {
+            i += 1;
+            if i < chars.len() && chars[i].is_ascii_lowercase() {
+                while i < chars.len() && chars[i].is_ascii_lowercase() {
+                    i += 1;
+                }
+            } else if i < chars.len() {
+                // 转义标点（`\_`、`\{`）只丢反斜杠本身。
+                cleaned.push(chars[i]);
+                i += 1;
+            }
+        } else {
+            cleaned.push(chars[i]);
+            i += 1;
+        }
+    }
+    anchor_key(&cleaned)
 }
 
 /// 标题文字键：剥 HTML 标签与实体、只留 ASCII 字母数字、小写。
@@ -2040,11 +2171,83 @@ fn upstream_anchors(docs: &Path, slug: &str, base: &str) -> UpstreamAnchors {
         if let Some(id) = id {
             let key = anchor_key(inner);
             if !key.is_empty() {
-                items.push((key, id));
+                items.push(HeadingAnchor {
+                    key,
+                    loose: loose_key(inner),
+                    id,
+                });
             }
         }
     }
-    UpstreamAnchors { items, cursor: 0 }
+    let blocks = extract_block_anchors(&text);
+    UpstreamAnchors {
+        items,
+        blocks,
+        cursor: 0,
+    }
+}
+
+/// 抽取正文块级锚点（`<p id=…>`、`<div class="indent|figures" id=…>`），
+/// 记录其正文键前缀；transform 命中对应 Markdown 行时注入 `<a id="…"></a>`。
+fn extract_block_anchors(text: &str) -> Vec<(String, String)> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    for open in ["<p", "<div"] {
+        let mut pos = 0;
+        while let Some(rel) = text[pos..].find(open) {
+            let start = pos + rel;
+            let after = start + open.len();
+            // 标签名后必须是空白或 '>'
+            let Some(next) = bytes.get(after).copied() else {
+                break;
+            };
+            if !(next.is_ascii_whitespace() || next == b'>') {
+                pos = after;
+                continue;
+            }
+            let Some(close_rel) = text[after..].find('>') else {
+                break;
+            };
+            let tag_end = after + close_rel;
+            let attrs = &text[after..tag_end];
+            let id = attr_value(attrs, "id");
+            let eligible = match (open, id.as_deref()) {
+                ("<p", Some(_)) => true,
+                ("<div", Some(_)) => {
+                    let class = attr_value(attrs, "class").unwrap_or_default();
+                    class
+                        .split_whitespace()
+                        .any(|c| c == "indent" || c == "figures")
+                }
+                _ => false,
+            };
+            if eligible {
+                if let Some(id) = id {
+                    let body_start = tag_end + 1;
+                    let body_end = if open == "<p" {
+                        text[body_start..]
+                            .find("</p>")
+                            .map(|e| body_start + e)
+                            .unwrap_or(body_start)
+                    } else {
+                        text[body_start..]
+                            .find("</p>")
+                            .or_else(|| text[body_start..].find("</div>"))
+                            .map(|e| body_start + e)
+                            .unwrap_or(body_start)
+                    };
+                    let inner = &text[body_start..body_end];
+                    let key = loose_key(&plain_heading(inner));
+                    if !key.is_empty() {
+                        let prefix: String = key.chars().take(64).collect();
+                        out.push((prefix, id));
+                    }
+                }
+            }
+            pos = tag_end + 1;
+        }
+    }
+    out
 }
 
 /// 从属性串取 `name="value"`。
@@ -2321,20 +2524,27 @@ fn transform(
         } else {
             line
         };
+        let mut block_anchor: Option<String> = None;
         let line: &str = if let Some(h) = heading_with_id(base_line, ids, upstream) {
             counts.ids += 1;
             owned.push_str(&h);
             &owned
-        } else if let Some(r) = rewrite_reference(base_line, full_rel, repo, &mut counts) {
-            refbuf.push_str(&r);
-            &refbuf
-        } else if let Some(r) = rewrite_html_attrs(base_line, full_rel, repo, &mut counts) {
-            refbuf.clear();
-            refbuf.push_str(&r);
-            &refbuf
         } else {
-            base_line
+            block_anchor = upstream.take_block(base_line);
+            if let Some(r) = rewrite_reference(base_line, full_rel, repo, &mut counts) {
+                refbuf.push_str(&r);
+                &refbuf
+            } else if let Some(r) = rewrite_html_attrs(base_line, full_rel, repo, &mut counts) {
+                refbuf.clear();
+                refbuf.push_str(&r);
+                &refbuf
+            } else {
+                base_line
+            }
         };
+        if let Some(id) = block_anchor {
+            out.push_str(&format!("<a id=\"{id}\"></a>"));
+        }
         for (idx, segment) in line.split('`').enumerate() {
             if idx > 0 {
                 out.push('`');
