@@ -225,7 +225,6 @@ static/
 zola.dev.toml
 themes/zola-sep-dev/
 
-# Playwright 质量测试产物
+# 本地测试/工具产物
 test-results/
-playwright-report/
 blob-report/
