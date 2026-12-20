@@ -175,7 +175,7 @@ jobs:
           # 其余图片保持懒加载，256 图的长页不受影响。
           cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- eager-first-image public
           pagefind --site public
-          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- metrics --budgets tests/site-budgets.toml
+          cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- site-metrics --public public --theme themes/zola-sep --budgets tests/site-budgets.toml
 
       - name: 站内链接与锚点检查
         run: |

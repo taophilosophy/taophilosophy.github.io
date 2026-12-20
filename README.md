@@ -36,7 +36,7 @@ cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-b
 zola build --minify
 $S eager-first-image public
 pagefind --site public
-cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- metrics
+$S site-metrics --public public --theme themes/zola-sep --budgets tests/site-budgets.toml
 $S check-site site.toml
 zola check --skip-external-links
 $S linkcheck public --ignore tools/linkcheck-ignore.txt
@@ -57,7 +57,8 @@ cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p
 # 4 Pagefind 索引
 pagefind --site public
 # 5 产物体积预算与 metrics.json（超限退出 1）
-cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- metrics
+cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- \
+  site-metrics --public public --theme themes/zola-sep --budgets tests/site-budgets.toml
 # 6 构建器单测（路径边界、数学契约、目录）
 cargo test --locked --manifest-path builder/Cargo.toml
 ```
@@ -79,7 +80,7 @@ cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --
 
 - `schedule`（UTC 00:17／06:17／12:17／18:17，每日 4 拍）开窗口，窗口内 `tools/poll-upstream.sh` 每 5 分钟轮询 `docs` 与 `themes/zola-sep`；任一指针有变才构建。
 - `workflow_dispatch` 的 `sync_docs=true` 手动拉取并部署；`false` 按当前指针重放。
-- 构建链：Rust builder（`--site site.toml`）→ Zola → `sepctl eager-first-image` → Pagefind → `sep-site-tools metrics` →
+- 构建链：Rust builder（`--site site.toml`）→ Zola → `sepctl eager-first-image` → Pagefind → `sepctl site-metrics` →
   `zola check` → `sepctl linkcheck` → `sepctl smoke` → `upload-pages-artifact` → `deploy-pages`。
 - 部署工作流按 job 收权限：`sync` 才要 `contents: write`，`build` 只读，`deploy` 只要
   `pages: write`＋`id-token: write`；Zola 钉 `0.23.6`，Pagefind 钉 `1.6.0`（SHA-256 钉值）；站点 QA 全部 Rust，不含 Bun/Playwright。

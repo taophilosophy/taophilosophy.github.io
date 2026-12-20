@@ -8,10 +8,6 @@ publish = false
 name = "sep-site-builder"
 path = "src/main.rs"
 
-[[bin]]
-name = "sep-site-tools"
-path = "src/bin/site_tools.rs"
-
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
