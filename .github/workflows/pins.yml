@@ -35,8 +35,12 @@ jobs:
           for f in .github/workflows/*.yml .github/actions/*/action.yml; do
             [ -f "$f" ] || continue
             while IFS= read -r line; do
-              case "$line" in *"uses: "*"@"*) ;; *) continue ;; esac
-              spec=${line#*uses: }
+              trim=$(echo "$line" | sed -E 's/^[[:space:]]+//')
+              case "$trim" in
+                uses:*|"- uses:"*) ;;
+                *) continue ;;
+              esac
+              spec=${trim#*uses: }
               spec=${spec%%#*}
               spec=$(echo "$spec" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
               case "$spec" in ./*) continue ;; esac
