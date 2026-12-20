@@ -1,4 +1,4 @@
-# 站点产物体积预算（sep-site-tools metrics 读取；与主题 budgets.toml 分开，
+# 站点产物体积预算（sepctl site-metrics 读取；与主题 budgets.toml 分开，
 # 因为这里含站点内容级指标：HTML p95、MathJax gzip、SRE worker 等）。
 # 键名尾缀 _kb 表示 KB，_mb 表示 MB。
 [budgets]
