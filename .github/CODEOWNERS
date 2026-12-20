@@ -1,0 +1,11 @@
+# 代码归属：安全相关文件需评审
+.github/workflows/ @ykla
+.github/CODEOWNERS @ykla
+.github/SECURITY.md @ykla
+builder/ @ykla
+tools/ @ykla
+tests/ @ykla
+site.toml @ykla
+zola.toml @ykla
+.gitmodules @ykla
+SECURITY.md @ykla
