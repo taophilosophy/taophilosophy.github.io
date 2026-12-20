@@ -27,6 +27,12 @@ insert_anchor_links = "right"
 external_links_class = "external-link"
 github_alerts = true
 
+# 语法高亮：Zola 在产物根生成 giallo-light.css / giallo-dark.css；主题 head 引用它们。
+[markdown.highlighting]
+style = "class"
+light_theme = "github-light-high-contrast"
+dark_theme = "github-dark"
+
 [slugify]
 paths = "safe"
 anchors = "safe"
