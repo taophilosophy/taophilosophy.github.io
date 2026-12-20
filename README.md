@@ -68,7 +68,7 @@ CSP 违规、MathJax、Pagefind、导航屏焦点陷阱、布局、axe 与零外
 
 ```sh
 cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser -- \
-  browser --target local --build --fail-on serous --only / \
+  browser --target local --build --fail-on serious --only / \
     --axe themes/zola-sep/tests/vendor/axe-core/axe.min.js \
     --allowlist themes/zola-sep/tests/browser/allowlist.toml \
     --out reports/browser-home.json
