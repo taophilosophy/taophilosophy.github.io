@@ -43,6 +43,10 @@ jobs:
               spec=${trim#*uses: }
               spec=${spec%%#*}
               spec=$(echo "$spec" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
+              case "$spec" in
+                *@*) ;;
+                *) continue ;;
+              esac
               case "$spec" in ./*) continue ;; esac
               sha=${spec##*@}
               name=${spec%@*}
