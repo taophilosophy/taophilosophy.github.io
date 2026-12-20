@@ -96,18 +96,184 @@ struct Counts {
     ids: usize,
 }
 
+/// 站点构建器读取的配置（site.toml 的 `[build]` 表）。
+///
+/// 站点显示文案不再写死在构建器里；主题不消费本表。空配置 + 内容自带的
+/// 标题/日期原样回退，保证脱离 site.toml 的最小内容树仍可构建。
+#[derive(Clone, Default)]
+struct BuildConfig {
+    summary_title: HashMap<String, String>,
+    home_fallback_title: HashMap<String, String>,
+    supplument_suffix: HashMap<String, String>,
+    reference_note_marker: String,
+    date_formats: HashMap<String, String>,
+}
+
+impl BuildConfig {
+    fn localized(map: &HashMap<String, String>, lang: &str) -> String {
+        map.get(lang).cloned().unwrap_or_default()
+    }
+    fn summary_title(&self, lang: &str) -> String {
+        Self::localized(&self.summary_title, lang)
+    }
+    fn home_fallback_title(&self, lang: &str) -> String {
+        Self::localized(&self.home_fallback_title, lang)
+    }
+    fn supplument_suffix(&self, lang: &str) -> String {
+        Self::localized(&self.supplument_suffix, lang)
+    }
+    fn date_format(&self, lang: &str) -> String {
+        Self::localized(&self.date_formats, lang)
+    }
+}
+
+/// 把一段 `"..."` TOML 字符串值还原（支持 `\"` 与 `\\`）。
+fn parse_quoted(value: &str) -> Result<String, String> {
+    let v = value.trim();
+    if v.len() < 2 || !v.starts_with('"') || !v.ends_with('"') {
+        return Err(format!("期望双引号字符串，得到: {v}"));
+    }
+    let inner = &v[1..v.len() - 1];
+    let mut out = String::new();
+    let mut chars = inner.char_indices();
+    while let Some((_, ch)) = chars.next() {
+        if ch == '\\' {
+            if let Some((_, next)) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Ok(out)
+}
+
+/// 解析 TOML 内联表 `{ zh = "...", en = "..." }`。
+fn parse_inline_table(value: &str, key: &str) -> Result<HashMap<String, String>, String> {
+    let v = value.trim();
+    if !v.starts_with('{') || !v.ends_with('}') {
+        return Err(format!(
+            "[build].{key} 必须是 {{ zh = \"...\", en = \"...\" }} 形式"
+        ));
+    }
+    let inner = &v[1..v.len() - 1];
+    let mut map = HashMap::new();
+    // 按引号外的逗号切分；值里不含逗号以外嵌套结构。
+    let mut parts: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    for ch in inner.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quoted {
+            current.push(ch);
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            quoted = !quoted;
+            current.push(ch);
+            continue;
+        }
+        if ch == ',' && !quoted {
+            parts.push(current.clone());
+            current = String::new();
+            continue;
+        }
+        current.push(ch);
+    }
+    if !current.trim().is_empty() {
+        parts.push(current);
+    }
+    for part in parts {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((name, raw)) = part.split_once('=') else {
+            return Err(format!("[build].{key} 的内联表项缺少 =: {part}"));
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(format!("[build].{key} 的内联表项缺键名: {part}"));
+        }
+        let text = parse_quoted(raw).map_err(|e| format!("[build].{key}.{name}: {e}"))?;
+        map.insert(name.to_string(), text);
+    }
+    Ok(map)
+}
+
+/// 解析 site.toml 文本中的 `[build]` 表。
+fn parse_build_config(text: &str) -> Result<BuildConfig, String> {
+    let mut cfg = BuildConfig::default();
+    let mut in_build = false;
+    for line in text.lines() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            in_build = trimmed == "[build]";
+            continue;
+        }
+        if !in_build {
+            continue;
+        }
+        let Some((key, raw)) = trimmed.split_once('=') else {
+            return Err(format!("[build] 行缺少 =: {trimmed}"));
+        };
+        let key = key.trim();
+        let raw = raw.trim();
+        match key {
+            "summary_title" => cfg.summary_title = parse_inline_table(raw, key)?,
+            "home_fallback_title" => cfg.home_fallback_title = parse_inline_table(raw, key)?,
+            "supplement_suffix" => cfg.supplument_suffix = parse_inline_table(raw, key)?,
+            "reference_note_marker" => cfg.reference_note_marker = parse_quoted(raw)?,
+            "date_formats" => cfg.date_formats = parse_inline_table(raw, key)?,
+            other => return Err(format!("site.toml [build] 未知键: {other}")),
+        }
+    }
+    Ok(cfg)
+}
+
+/// 读取站点配置：显式 `--site` 优先；否则依次找 site.toml、sep-site.toml；
+/// 都没有时返回空配置（最小内容树可独立构建）。
+fn load_build_config(site_path: Option<&Path>) -> Result<BuildConfig, String> {
+    let path: Option<PathBuf> = if let Some(path) = site_path {
+        Some(path.to_path_buf())
+    } else if Path::new("site.toml").is_file() {
+        Some(PathBuf::from("site.toml"))
+    } else if Path::new("sep-site.toml").is_file() {
+        Some(PathBuf::from("sep-site.toml"))
+    } else {
+        None
+    };
+    let Some(path) = path else {
+        return Ok(BuildConfig::default());
+    };
+    let text = read_text_checked(&path, "site.toml")?;
+    parse_build_config(&text)
+}
+
 fn main() {
     let mut docs = PathBuf::from("docs");
     let mut out = PathBuf::from("content");
     let mut static_dir = PathBuf::from("static");
+    let mut site_arg: Option<PathBuf> = None;
     let mut it = env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--docs" => docs = it.next().expect("--docs 缺参数").into(),
             "--out" => out = it.next().expect("--out 缺参数").into(),
             "--static" => static_dir = it.next().expect("--static 缺参数").into(),
+            "--site" => site_arg = Some(it.next().expect("--site 缺参数").into()),
             "-h" | "--help" => {
-                println!("用法: sep-site-builder --docs <内容仓> --out <content 目录> --static <static 目录>");
+                println!("用法: sep-site-builder --docs <内容仓> --out <content 目录> --static <static 目录> [--site <site.toml>]");
                 return;
             }
             other => {
@@ -116,7 +282,7 @@ fn main() {
             }
         }
     }
-    if let Err(e) = run(&docs, &out, &static_dir) {
+    if let Err(e) = run(&docs, &out, &static_dir, site_arg.as_deref()) {
         eprintln!("builder: {e}");
         std::process::exit(1);
     }
@@ -229,7 +395,7 @@ fn safe_output_dir(dir: &str) -> Option<PathBuf> {
     }
 }
 
-fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
+fn run(docs: &Path, out: &Path, static_dir: &Path, site_path: Option<&Path>) -> Result<(), String> {
     let docs = canonical_dir(docs, "docs")?;
     if !dir_if_present(&docs.join("zh"), "docs/zh")?
         || !dir_if_present(&docs.join("en"), "docs/en")?
@@ -241,6 +407,7 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
     if out == static_dir {
         return Err("out 与 static 不能是同一目录".to_string());
     }
+    let build = load_build_config(site_path)?;
     if out.exists() {
         fs::remove_dir_all(&out).map_err(|e| format!("清理 {} 失败: {e}", out.display()))?;
     }
@@ -254,8 +421,8 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
     let summary = load_summary(&docs.join("zh").join("SUMMARY.md"))?;
     let git_times = load_git_times(&docs);
 
-    write_homepage(&docs, &out, "zh", &git_times)?;
-    write_homepage(&docs, &out, "en", &git_times)?;
+    write_homepage(&docs, &out, "zh", &git_times, &build)?;
+    write_homepage(&docs, &out, "en", &git_times, &build)?;
 
     let mut stats = Stats::default();
     let mut dirs: BTreeSet<(String, String)> = BTreeSet::new();
@@ -271,6 +438,7 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
         &mut dirs,
         &mut index_dirs,
         &mut stats,
+        &build,
     )?;
     stage_lang(
         &docs,
@@ -282,6 +450,7 @@ fn run(docs: &Path, out: &Path, static_dir: &Path) -> Result<(), String> {
         &mut dirs,
         &mut index_dirs,
         &mut stats,
+        &build,
     )?;
 
     write_sections(&out, &dirs, &index_dirs, &summary)?;
@@ -467,8 +636,12 @@ fn display_author(name: &str) -> String {
 }
 
 /// 把 "Mar 10, 2007" 这类英文日期按目标语言本地化；无法解析则原样返回。
-fn localize_date(value: &str, lang: &str) -> String {
-    if lang != "zh" || value.is_empty() {
+fn localize_date(value: &str, lang: &str, build: &BuildConfig) -> String {
+    if value.is_empty() {
+        return value.to_string();
+    }
+    let date_format = build.date_format(lang);
+    if date_format.is_empty() {
         return value.to_string();
     }
     let months = [
@@ -498,7 +671,10 @@ fn localize_date(value: &str, lang: &str) -> String {
     let day = parts[1].parse::<u32>().ok();
     let year = parts[2].parse::<i32>().ok();
     match (month, day, year) {
-        (Some(m), Some(d), Some(y)) => format!("{y}年{m}月{d}日"),
+        (Some(m), Some(d), Some(y)) => date_format
+            .replace("{year}", &format!("{y}"))
+            .replace("{month}", &format!("{m}"))
+            .replace("{day}", &format!("{d}")),
         _ => value.to_string(),
     }
 }
@@ -537,6 +713,7 @@ fn write_homepage(
     out: &Path,
     lang: &str,
     git_times: &HashMap<String, String>,
+    build: &BuildConfig,
 ) -> Result<(), String> {
     let (src, full_rel) = if lang == "zh" {
         (docs.join("README.md"), "README.md".to_string())
@@ -551,13 +728,17 @@ fn write_homepage(
     let (_, body) = split_front_matter(raw);
     // 标题必须在 transform 之前取：transform 会给标题加显式 {#锚点}，
     // 之后再取会把锚点带进 <title> 与 OG 标题。
-    let title = first_h1(body).unwrap_or_else(|| {
-        if lang == "zh" {
-            "斯坦福哲学百科全书简体中文版".to_string()
-        } else {
-            "Stanford Encyclopedia of Philosophy".to_string()
+    let title = if let Some(title) = first_h1(body) {
+        title
+    } else {
+        let fallback = build.home_fallback_title(lang);
+        if fallback.is_empty() {
+            return Err(format!(
+                "{full_rel} 缺 H1，且 site.toml [build].home_fallback_title 未配置 {lang} 文标题"
+            ));
         }
-    });
+        fallback
+    };
     let mut ids = HashMap::new();
     let mut upstream = UpstreamAnchors::default();
     let (body, _counts) = transform(body, &full_rel, docs, &mut ids, &mut upstream);
@@ -624,13 +805,14 @@ fn stage_lang(
     dirs: &mut BTreeSet<(String, String)>,
     index_dirs: &mut BTreeSet<(String, String)>,
     stats: &mut Stats,
+    build: &BuildConfig,
 ) -> Result<(), String> {
     let root = docs.join(lang);
     if !root.is_dir() {
         return Ok(());
     }
     walk_dir(
-        &root, &root, docs, out, lang, summary, versions, git_times, dirs, index_dirs, stats,
+        &root, &root, docs, out, lang, summary, versions, git_times, dirs, index_dirs, stats, build,
     )
 }
 
@@ -647,6 +829,7 @@ fn walk_dir(
     dirs: &mut BTreeSet<(String, String)>,
     index_dirs: &mut BTreeSet<(String, String)>,
     stats: &mut Stats,
+    build: &BuildConfig,
 ) -> Result<(), String> {
     let mut entries: Vec<_> = fs::read_dir(dir)
         .map_err(|e| e.to_string())?
@@ -676,7 +859,8 @@ fn walk_dir(
                 continue;
             }
             walk_dir(
-                &path, root, docs, out, lang, summary, versions, git_times, dirs, index_dirs, stats,
+                &path, root, docs, out, lang, summary, versions, git_times, dirs, index_dirs,
+                stats, build,
             )?;
             continue;
         }
@@ -721,9 +905,14 @@ fn walk_dir(
             .or_else(|| summary_title.clone())
             .unwrap_or_else(|| first_h1(body).unwrap_or_else(|| stem(&path)));
         let title = if is_summary {
-            "SEP 原版中文目录".to_string()
+            let configured = build.summary_title(lang);
+            if configured.is_empty() {
+                raw_title.clone()
+            } else {
+                configured
+            }
         } else {
-            localize_title(&clean_title(&raw_title), lang)
+            localize_title(&clean_title(&raw_title), lang, build)
         };
 
         let weight = summary.weight.get(&normalize_path(&full_rel)).copied();
@@ -749,7 +938,7 @@ fn walk_dir(
         let authors = ver.as_ref().map(|v| v.authors.as_slice()).unwrap_or(&[]);
         let body = strip_leading_meta(body, authors, lang);
         let body = clean_annotated_headings(body, lang);
-        let body = transform_references(&body, lang);
+        let body = transform_references(&body, lang, build);
         let (body_out, counts) = transform(&body, &full_rel, docs, &mut ids, &mut upstream);
 
         let sort_by = if lang == "zh" { "weight" } else { "title" };
@@ -804,15 +993,15 @@ fn walk_dir(
                 s.push_str(&format!("source_url = {}\n", toml_string(&v.source_url)));
                 s.push_str(&format!(
                     "edition = {}\n",
-                    toml_string(&localize_date(&v.edition, lang))
+                    toml_string(&localize_date(&v.edition, lang, build))
                 ));
                 s.push_str(&format!(
                     "first_published = {}\n",
-                    toml_string(&localize_date(&v.first_published, lang))
+                    toml_string(&localize_date(&v.first_published, lang, build))
                 ));
                 s.push_str(&format!(
                     "substantive_revision = {}\n",
-                    toml_string(&localize_date(&v.substantive_revision, lang))
+                    toml_string(&localize_date(&v.substantive_revision, lang, build))
                 ));
                 s.push_str(&format!("sha256 = {}\n", toml_string(&v.sha256)));
             }
@@ -1056,7 +1245,7 @@ fn split_front_matter(raw: &str) -> (Option<String>, &str) {
 /// 去掉标题末尾的作者括注（ASCII 括号），如 "溯因 Abduction (Igor Douven)"。
 /// 全角括号保留：它标记 supplement 页面类型（如 "…（supplement）"）。
 /// 末尾全角括注本地化：`（supplement）` → zh `（补充材料）` / en `(Supplement)`。
-fn localize_title(title: &str, lang: &str) -> String {
+fn localize_title(title: &str, lang: &str, build: &BuildConfig) -> String {
     if !title.ends_with('）') {
         return title.to_string();
     }
@@ -1067,12 +1256,12 @@ fn localize_title(title: &str, lang: &str) -> String {
     if !inner.trim().eq_ignore_ascii_case("supplement") {
         return title.to_string();
     }
-    let head = &title[..open];
-    if lang == "zh" {
-        format!("{head}（补充材料）")
-    } else {
-        format!("{head} (Supplement)")
+    let suffix = build.supplument_suffix(lang);
+    if suffix.is_empty() {
+        return title.to_string();
     }
+    let head = &title[..open];
+    format!("{head}{suffix}")
 }
 
 fn clean_title(title: &str) -> String {
@@ -1291,7 +1480,7 @@ fn strip_bib_markers(line: &str, keys: &HashSet<String>) -> String {
 /// 标题回到 References／参考文献，去掉转换说明，文献条目从文末脚注定义移到标题下。
 /// 英文保留文内 `[^key]` 标记与定义，交给 littlefoot 做气泡与“返回正文”；
 /// 中文沿用文献回列形态，标记移除（作者-年份仍在正文）。真正的脚注保持脚注。
-fn transform_references(body: &str, lang: &str) -> String {
+fn transform_references(body: &str, lang: &str, build: &BuildConfig) -> String {
     // 英文的参考文献同时是脚注源：列表给 References 节，定义给气泡。
     // 中文译文暂不提供气泡，维持 2026-12-06 的文献回列。
     let keep_markers = lang == "en";
@@ -1368,7 +1557,9 @@ fn transform_references(body: &str, lang: &str) -> String {
             continue;
         }
         if !in_fence {
-            if trimmed.starts_with('>') && trimmed.contains("原文参考文献已转为脚注引用")
+            if !build.reference_note_marker.is_empty()
+                && trimmed.starts_with('>')
+                && trimmed.contains(&build.reference_note_marker)
             {
                 continue;
             }
@@ -1388,7 +1579,7 @@ fn transform_references(body: &str, lang: &str) -> String {
                                     .replace('"', "&quot;")
                                     .replace('<', "&lt;");
                                 out.push_str(&format!(
-                                    " <a class=\"sep-bib-backref\" data-key=\"{attr}\" href=\"#\" aria-label=\"Back to reference\">↩</a>"
+                                    " <a class=\"sep-bib-backref\" data-key=\"{attr}\" href=\"#\">↩</a>"
                                 ));
                             }
                             out.push('\n');
@@ -1759,7 +1950,16 @@ mod strip_h1_tests {
 
 #[cfg(test)]
 mod entry_meta_tests {
-    use super::{clean_annotated_headings, strip_leading_meta, transform_references};
+    use super::{
+        clean_annotated_headings, parse_build_config, strip_leading_meta, transform_references,
+        BuildConfig,
+    };
+
+    fn build_with_marker() -> BuildConfig {
+        let mut build = BuildConfig::default();
+        build.reference_note_marker = "原文参考文献已转为脚注引用".to_string();
+        build
+    }
 
     #[test]
     fn cleans_converter_annotations_on_english_headings() {
@@ -1792,10 +1992,11 @@ mod entry_meta_tests {
     #[test]
     fn moves_bibliography_under_references_and_keeps_en_footnotes() {
         let body = "Intro (Kosso 1992)[^kosso-1992] and note.[^note-1]\n\n## References（引用注释）\n\n> 原文参考文献已转为脚注引用：文内“作者-年份”引用组后附 [^key] 标记，完整条目见本文末脚注定义。\n\n## Academic Tools\n\n...\n\n[^kosso-1992]: Kosso, P., 1992. *Reading the Book of Nature*.\n\n[^note-1]: A real note.\n";
-        let out = transform_references(body, "en");
+        let mut build = build_with_marker();
+        let out = transform_references(body, "en", &build);
         assert!(out.contains("## References\n"));
         assert!(out.contains("<div class=\"sep-bibliography-marker\"></div>"));
-        assert!(out.contains("- Kosso, P., 1992. *Reading the Book of Nature*. <a class=\"sep-bib-backref\" data-key=\"kosso-1992\" href=\"#\" aria-label=\"Back to reference\">↩</a>"));
+        assert!(out.contains("- Kosso, P., 1992. *Reading the Book of Nature*. <a class=\"sep-bib-backref\" data-key=\"kosso-1992\" href=\"#\">↩</a>"));
         // 英文保留文献标记与定义，供 littlefoot 气泡与“返回正文”使用。
         assert!(out.contains("Intro (Kosso 1992)[^kosso-1992] and note.[^note-1]"));
         assert!(out.contains("[^kosso-1992]: Kosso, P., 1992. *Reading the Book of Nature*."));
@@ -1806,7 +2007,7 @@ mod entry_meta_tests {
     #[test]
     fn zh_bibliography_still_moves_out_of_footnotes() {
         let body = "正文（科索 1992）[^kosso-1992] 与注。[^note-1]\n\n## 参考文献（引用注释）\n\n## 学术工具\n\n[^kosso-1992]: 科索，1992。\n\n[^note-1]: 真正的注。\n";
-        let out = transform_references(body, "zh");
+        let out = transform_references(body, "zh", &BuildConfig::default());
         assert!(out.contains("## 参考文献\n"));
         assert!(out.contains("- 科索，1992。"));
         assert!(out.contains("正文（科索 1992） 与注。[^note-1]"));
@@ -1817,7 +2018,32 @@ mod entry_meta_tests {
     #[test]
     fn leaves_body_without_references_heading_untouched() {
         let body = "Intro[^a]\n\n[^a]: A.\n";
-        assert_eq!(transform_references(body, "en"), body);
+        assert_eq!(
+            transform_references(body, "en", &BuildConfig::default()),
+            body
+        );
+    }
+
+    #[test]
+    fn build_config_parses_inline_localized_tables_and_rejects_unknown_keys() {
+        let text = "\
+[brand]
+zh = \"站名\"
+
+[build]
+summary_title = { zh = \"原版目录\", en = \"Original catalog\" }
+supplement_suffix = { zh = \"（补充材料）\", en = \" (Supplement)\" }
+date_formats = { zh = \"{year}年{month}月{day}日\" }
+reference_note_marker = \"旧注记\"
+";
+        let cfg = parse_build_config(text).expect("解析 [build]");
+        assert_eq!(cfg.summary_title("zh"), "原版目录");
+        assert_eq!(cfg.summary_title("en"), "Original catalog");
+        assert_eq!(cfg.supplument_suffix("en"), " (Supplement)");
+        assert_eq!(cfg.date_format("zh"), "{year}年{month}月{day}日");
+        assert_eq!(cfg.reference_note_marker, "旧注记");
+        let bad = "[build]\nunknown_key = \"x\"\n";
+        assert!(parse_build_config(bad).is_err());
     }
 }
 

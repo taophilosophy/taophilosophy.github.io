@@ -167,19 +167,19 @@ jobs:
       - name: 构建（Rust 构建器 → Zola → Pagefind → 预算）
         run: |
           cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-builder -- \
-            --docs docs --out content --static static
+            --docs docs --out content --static static --site site.toml
           zola build --minify
           # 每页正文第一张图去掉 loading=lazy（Chrome Issues 的 LazyLoadImageIssue）；
           # 其余图片保持懒加载，256 图的长页不受影响。
-          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- eager-first-image public
+          cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- eager-first-image public
           pagefind --site public
-          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- metrics
+          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- metrics --budgets tests/site-budgets.toml
 
       - name: 站内链接与锚点检查
         run: |
-          cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- check-site sep-site.toml
+          cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- check-site site.toml
           zola check --skip-external-links
-          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- linkcheck public
+          cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- linkcheck public --ignore tools/linkcheck-ignore.txt
 
       - name: 渲染残留扫描（G29；073-C1，zh 硬门）
         # 只对中文成品硬拦：裸 ** / 字面 [^ / ]( 链接残留 / 数学哨兵 @@M。
@@ -205,10 +205,7 @@ jobs:
           test -f public/metrics.json
           test -f content/toc.doc.a.zh.json
           test -f content/toc.catalog.a.zh.json
-          # zola --minify 会去掉属性引号，断言匹配无引号形态。
-          grep -q 'data-catalog-panel=catalog' public/a/abduction/index.html
-          grep -q "sep-nav" public/a/abduction/index.html
-          grep -q "<em>insolubilia</em>" public/en/s/sophismata/index.html
+          cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- smoke public --cases tests/deploy-smoke.toml
           echo "html=$(find public -name '*.html' | wc -l)"
           du -sh public
 

@@ -1,0 +1,15 @@
+# 站点产物体积预算（sep-site-tools metrics 读取；与主题 budgets.toml 分开，
+# 因为这里含站点内容级指标：HTML p95、MathJax gzip、SRE worker 等）。
+# 键名尾缀 _kb 表示 KB，_mb 表示 MB。
+[budgets]
+public_mb = 900.0
+html_mb = 520.0
+en_p95_kb = 420.0
+other_p95_kb = 60.0
+max_html_kb = 2500.0
+fonts_css_gzip_kb = 60.0
+css_gzip_kb = 90.0
+js_gzip_kb = 30.0
+mathjax_gzip_kb = 700.0
+mathjax_fonts_gzip_kb = 3600.0
+sre_worker_gzip_kb = 220.0

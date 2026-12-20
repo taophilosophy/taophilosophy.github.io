@@ -6,7 +6,8 @@
 //!
 //! 关键约束：
 //! - 按卷切分：每份文件只含当前卷的完整树，避免每页背全站 2400+ 条目录。
-//! - 未列入目录的页面不能丢：每个卷末尾追加「未列入目录的页面」分组。
+//! - 未列入目录的页面不能丢：每个卷末尾追加兜底分组（`key = "extra_entries"`，
+//!   标题由主题按 i18n 解析，本地化不写死在构建器）。
 //! - 别名行（`* \*X — see Y`）解析到 Y 的目标页面；解析不了的保留纯文本、
 //!   不给链接，并在报告里计数（不猜测、不静默丢弃）。
 
@@ -627,7 +628,8 @@ pub fn build_summary_toc(
         extra.sort_by(|a, b| a.key.cmp(&b.key));
         let children: Vec<Node> = extra.iter().map(|p| p.node()).collect();
         groups.push(Node {
-            title: "未列入目录的页面".to_string(),
+            title: String::new(),
+            key: Some("extra_entries".to_string()),
             collapsed: true,
             children,
             ..Node::default()
@@ -704,7 +706,8 @@ pub fn build_catalog_toc(
         extra.sort_by(|a, b| a.key.cmp(&b.key));
         let children: Vec<Node> = extra.iter().map(|p| p.node()).collect();
         roots.push(Node {
-            title: "未列入目录的页面".to_string(),
+            title: String::new(),
+            key: Some("extra_entries".to_string()),
             collapsed: true,
             children,
             ..Node::default()
@@ -858,7 +861,8 @@ mod tests {
         assert_eq!(report.aliases_resolved, 1);
         // 兜底分组收纳未列出的 gamma
         let last = toc.groups.last().unwrap();
-        assert_eq!(last.title, "未列入目录的页面");
+        assert_eq!(last.key.as_deref(), Some("extra_entries"));
+        assert!(last.title.is_empty());
         assert_eq!(last.children.len(), 1);
         assert_eq!(last.children[0].key.as_deref(), Some("a/gamma"));
     }
@@ -922,7 +926,10 @@ mod tests {
             .collect();
         assert_eq!(keys, ["shu-yu-biao", "qian-yan/ban-quan"]);
         // 全站目录不产生"未列入"组
-        assert!(!toc.groups.iter().any(|g| g.title == "未列入目录的页面"));
+        assert!(!toc
+            .groups
+            .iter()
+            .any(|g| g.key.as_deref() == Some("extra_entries")));
         assert_eq!(report.extra_pages, 0);
         // 各卷目录跳过前言，不计缺失
         let (vol, vol_report) = build_summary_toc("a", "zh", summary, &pages(), &aliases);

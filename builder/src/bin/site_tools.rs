@@ -165,20 +165,29 @@ fn collect_by_extension(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) -> Result
 // metrics
 // ---------------------------------------------------------------------------
 
-/// 预算上限（KB／MB），沿用 Node 版指标口径。
-const LIMITS: &[(&str, f64)] = &[
-    ("public_mb", 900.0),
-    ("html_mb", 520.0),
-    ("en_p95_kb", 420.0),
-    ("other_p95_kb", 60.0),
-    ("max_html_kb", 2500.0),
-    ("fonts_css_gzip_kb", 60.0),
-    ("css_gzip_kb", 90.0),
-    ("js_gzip_kb", 30.0),
-    ("mathjax_gzip_kb", 700.0),
-    ("mathjax_fonts_gzip_kb", 3600.0),
-    ("sre_worker_gzip_kb", 220.0),
-];
+/// 读取站点预算文件（`[budgets]` 表，`键 = 数值` 行）。
+fn load_limits(path: &Path) -> Result<Vec<(String, f64)>, String> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("读取预算表失败 {}: {e}", path.display()))?;
+    let mut out: Vec<(String, f64)> = Vec::new();
+    for line in text.lines() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+            continue;
+        }
+        let Some((key, raw)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let raw = raw.trim();
+        let value = raw
+            .parse::<f64>()
+            .map_err(|e| format!("预算表 {} 的 {key} 不是数值: {e}", path.display()))?;
+        out.push((key.to_string(), value));
+    }
+    Ok(out)
+}
 
 #[derive(Clone)]
 enum Metric {
@@ -280,6 +289,7 @@ fn walk_inner(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
 fn cmd_metrics(args: &[String]) -> ExitCode {
     let mut public = PathBuf::from("public");
     let mut theme = PathBuf::from("themes/zola-sep");
+    let mut budg = PathBuf::from("tests/site-budgets.toml");
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -289,6 +299,10 @@ fn cmd_metrics(args: &[String]) -> ExitCode {
             }
             "--theme" if i + 1 < args.len() => {
                 theme = PathBuf::from(&args[i + 1]);
+                i += 2;
+            }
+            "--budgets" if i + 1 < args.len() => {
+                budg = PathBuf::from(&args[i + 1]);
                 i += 2;
             }
             other => {
@@ -301,7 +315,14 @@ fn cmd_metrics(args: &[String]) -> ExitCode {
         eprintln!("缺少产物目录: {}", public.display());
         return ExitCode::from(2);
     }
-    match metrics_run(&public, &theme) {
+    let limits = match load_limits(&budg) {
+        Ok(limits) => limits,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match metrics_run(&public, &theme, &limits) {
         Ok(ok) => {
             if ok {
                 ExitCode::SUCCESS
@@ -316,7 +337,7 @@ fn cmd_metrics(args: &[String]) -> ExitCode {
     }
 }
 
-fn metrics_run(public: &Path, theme: &Path) -> Result<bool, String> {
+fn metrics_run(public: &Path, theme: &Path, limits: &[(String, f64)]) -> Result<bool, String> {
     let files = walk_all(public)?;
     let html: Vec<&PathBuf> = files
         .iter()
@@ -444,10 +465,13 @@ fn metrics_run(public: &Path, theme: &Path) -> Result<bool, String> {
         }
     }
 
-    let failures: Vec<String> = LIMITS
+    let failures: Vec<String> = limits
         .iter()
         .filter_map(|(key, limit)| {
-            let metric = metrics.iter().find(|(k, _)| k == key).map(|(_, v)| v)?;
+            let metric = metrics
+                .iter()
+                .find(|(k, _)| *k == key.as_str())
+                .map(|(_, v)| v)?;
             (metric.as_f64() > *limit).then(|| format!("{key}={} 超过 {limit}", metric.render()))
         })
         .collect();

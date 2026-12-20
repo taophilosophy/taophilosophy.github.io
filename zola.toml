@@ -47,6 +47,8 @@ description = "English source text mirrored for the SEP-CN translation project."
 # 主题通用化后 math/pagefind 默认关闭，SEP 站必须显式开启：
 # pagefind = 搜索入口与弹窗；math = MathJax 按需加载。
 [extra.sep]
+# 启用 SEP 词条预设（作者/版次/pubinfo/JSON-LD；见 ADR-0123）。
+preset = "sep-cn"
 csp = true
 nav_mode = "data"
 toc_per_doc = true

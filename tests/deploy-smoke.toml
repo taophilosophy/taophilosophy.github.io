@@ -1,0 +1,13 @@
+# 部署烟雾断言：数据驱动，不写死在 deploy.yml。
+# 每条的 path 是站内路径（映射到 public/<path>/index.html 或给定 .html 文件）。
+# contains / absent 为字面量匹配；断言失败时 smoke 退出 1。
+
+# 词条页：分类目录面板、导航、SEP 预设的结构化数据（JSON-LD）必须存在。
+[[case]]
+path = "/a/abduction/"
+contains = ["data-catalog-panel=catalog", "sep-nav", "ScholarlyArticle"]
+
+# 英文镜像页：正文强调标记不得被渲染层吞掉。
+[[case]]
+path = "/en/s/sophismata/"
+contains = ["<em>insolubilia</em>"]

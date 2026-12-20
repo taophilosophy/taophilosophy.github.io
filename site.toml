@@ -1,12 +1,14 @@
-# SEP-CN 站点身份（sep-site.toml）
+# SEP-CN 站点身份（site.toml）
 #
 # 三层分工：
-#   1. zola.toml      —— Zola 引擎配置：base_url、语言、Markdown、slugify、翻译表；
+#   1. zola.toml      —— Zola 引擎配置：base_url、语言、Markdown、slugify、主题选项；
 #   2. zola-sep 主题  —— 模板、样式、脚本与主题默认值（theme.toml 的 [extra.sep]）；
-#   3. 本文件         —— SEP-CN 站点身份：品牌、导航、仓库、编辑入口、分享图。
+#   3. 本文件         —— SEP-CN 站点身份：品牌、导航、仓库、编辑入口、分享图、
+#                        语言显示名与构建器显示文案（[build] 表）。
 #
-# 构建器不读本文件；主题在渲染每页时用 Zola 官方 load_data 读取它
-# （path="sep-site.toml"，按文件修改时间缓存），主题只消费数据，不读 zh/、en/。
+# 主题在渲染每页时用 Zola 官方 load_data 读取它（path="site.toml"，按文件修改
+# 时间缓存）；构建器读取 [build] 表（--site）。主题只消费站点身份，不读 zh/、en/。
+# 2.x 规范名为 site.toml；1.x 兼容名 sep-site.toml 仍被主题与 check-site 回退读取。
 # 字符串字段可写单值（各语言共用），也可写 { zh = "...", en = "..." }。
 # TOML 注意：普通键必须写在任何表头之前，否则会归入上一个表。
 
@@ -27,6 +29,19 @@ en = "彫刻工藝研究社 © 2024-2026"
 [description]
 zh = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目：按卷册阅读，含原文镜像、术语表与版本钉。"
 en = "English source text of the Stanford Encyclopedia of Philosophy, mirrored for the SEP-CN translation project."
+
+# 语言显示名（键为 zola.toml [languages.*] 的语言码）。
+[language_labels]
+zh = "简体中文"
+en = "English"
+
+# 站点构建器显示文案（主题不消费；缺省时构建器回退内容自带的标题/日期）。
+[build]
+summary_title = { zh = "SEP 原版中文目录", en = "SEP Original Chinese Catalog" }
+home_fallback_title = { zh = "斯坦福哲学百科全书简体中文版", en = "Stanford Encyclopedia of Philosophy" }
+supplement_suffix = { zh = "（补充材料）", en = " (Supplement)" }
+date_formats = { zh = "{year}年{month}月{day}日" }
+reference_note_marker = "原文参考文献已转为脚注引用"
 
 # 顶部导航。<48rem 进入导航屏；langs 限定条目出现的语言。
 [[nav]]

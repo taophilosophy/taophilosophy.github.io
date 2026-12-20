@@ -7,63 +7,70 @@
 本仓是 GitHub Pages 构建壳：
 
 - `docs/`：SEP-CN 内容子模块（`zh/`、`en/`、`baseline/`、`public/`）。
-- `themes/zola-sep`：主题子模块（钉提交）。模板、CSS/JS、MathJax 4.1.3（含 SRE）、中文字体、littlefoot 与 i18n 词典都在主题仓。
-- `builder/`：Rust 内容构建器，把 GitBook 布局的 `docs/` 暂存为 Zola `content/`（原生多语言、显式 URL、锚点、作者、日期、版本钉）。构建器不读站点身份。
-- `zola.toml`：Zola 引擎配置（`base_url`、`default_language` + `[languages]`、Markdown、slugify、link_checker）；不含品牌与导航。
-- `sep-site.toml`：SEP 站点身份（品牌、副标题、导航、仓库、编辑入口、分享图）；主题在渲染时用 Zola `load_data` 读取，按语言取值。
-- 三层分工：**主题**（模板/样式/文案/i18n 默认值）／**Zola 配置**（引擎与语言）／**SEP 站点身份**（`sep-site.toml`），互不复制。
+- `themes/zola-sep`：主题子模块（钉提交）。模板、CSS/JS、MathJax 4.1.3（含 SRE）、中文字体、littlefoot、i18n 词典与 `sepctl` 工具都在主题仓。
+- `builder/`：Rust 内容构建器，把 GitBook 布局的 `docs/` 暂存为 Zola `content/`（原生多语言、显式 URL、锚点、作者、日期、版本钉）。构建器 `--site site.toml` 读取 `[build]` 显示文案，不消费主题渲染字段。
+- `zola.toml`：Zola 引擎配置（`base_url`、`default_language` + `[languages]`、Markdown、slugify、link_checker）与主题选项覆盖；不含品牌与导航。
+- `site.toml`：SEP 站点身份（品牌、副标题、导航、语言显示名、仓库、编辑入口、分享图与 `[build]` 表）；主题在渲染时用 Zola `load_data` 读取，按语言取值。
+- 三层分工：**主题**（模板/样式/文案/i18n 默认值/工具）／**Zola 配置与主题选项**（`zola.toml`）／**SEP 站点身份与构建文案**（`site.toml`），互不复制。
 - `content/`、`static/`、`public/` 均为构建产物（gitignore）。
 
 ```text
-docs/（子模块） ──► builder（Rust） ──► content/ + static/
+docs/（子模块） ──► builder（Rust，读 site.toml [build]） ──► content/ + static/
                                       │
                                       ▼
                                   zola build ──► public/ ──► Pagefind ──► Pages
                                       ▲
-                     sep-site.toml ───┘（主题 load_data；builder 不读）
+                     site.toml ───────┘（主题 load_data + builder --site）
 ```
 
 ## 本地构建
 
-前置：Bun ≥ 1.4.5（仅浏览器 QA 与安装 Playwright）、Rust stable、Zola 0.23.6（二进制需在 `PATH`）、Pagefind（`node_modules/.bin/pagefind`）与 `cargo-llvm-cov`（仅覆盖率）。
+前置：Rust stable、Zola 0.23.6（二进制需在 `PATH`）、Pagefind extended（独立二进制在 `PATH`；CI 用钉值 SHA-256 安装）；浏览器 QA 另需 Chrome 与 Rust `sepctl --features browser`。不需要 Bun/Node/Playwright。
 
 ```sh
 git clone --recurse-submodules https://github.com/taophilosophy/taophilosophy.github.io
 cd taophilosophy.github.io
-bun install
+S='cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --'
 cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-builder -- \
-  --docs docs --out content --static static
+  --docs docs --out content --static static --site site.toml
 zola build --minify
-cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- eager-first-image public
-./node_modules/.bin/pagefind --site public
+$S eager-first-image public
+pagefind --site public
 cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- metrics
-bun run check        # sep-site.toml 契约 + zola check + 站内链接
-bun run serve        # zola serve，本地预览
+$S check-site site.toml
+zola check --skip-external-links
+$S linkcheck public --ignore tools/linkcheck-ignore.txt
+$S smoke public --cases tests/deploy-smoke.toml
+zola serve          # 本地预览
 ```
 
 构建链按步拆开（与 `.github/workflows/deploy.yml` 同口径）：
 
 ```sh
-# 1 内容暂存（docs/ → content/ 与 static/）
+# 1 内容暂存（docs/ → content/ 与 static/；[build] 文案读 site.toml）
 cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-builder -- \
-  --docs docs --out content --static static
+  --docs docs --out content --static static --site site.toml
 # 2 渲染
 zola build --minify
 # 3 首屏图片去 loading=lazy（Chrome LazyLoadImageIssue）
-cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- eager-first-image public
+cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- eager-first-image public
 # 4 Pagefind 索引
-./node_modules/.bin/pagefind --site public
+pagefind --site public
 # 5 产物体积预算与 metrics.json（超限退出 1）
 cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-tools -- metrics
 # 6 构建器单测（路径边界、数学契约、目录）
-bun run test:builder
+cargo test --locked --manifest-path builder/Cargo.toml
 ```
 
-浏览器质量测试在 `tests/quality/`，由 `.github/workflows/quality.yml` 在 push/PR 上运行：
-CSP 违规、MathJax 两条契约、Pagefind、导航屏焦点陷阱、3 宽×2 主题布局、axe 与零外联。
+浏览器质量测试由 `.github/workflows/quality.yml` 在 push/PR 上运行，调用主题 Rust 套件 `sepctl browser`：
+CSP 违规、MathJax、Pagefind、导航屏焦点陷阱、布局、axe 与零外联；不再使用 Bun / Playwright。
 
 ```sh
-bun run test:quality    # Playwright；pretest:quality 自动重建主题 demo（本地 base_url）并生成 Pagefind 索引
+cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser -- \
+  browser --target local --build --fail-on serous --only / \
+    --axe themes/zola-sep/tests/vendor/axe-core/axe.min.js \
+    --allowlist themes/zola-sep/tests/browser/allowlist.toml \
+    --out reports/browser-home.json
 ```
 
 ## 部署
@@ -72,10 +79,10 @@ bun run test:quality    # Playwright；pretest:quality 自动重建主题 demo�
 
 - `schedule`（UTC 00:17／06:17／12:17／18:17，每日 4 拍）开窗口，窗口内 `tools/poll-upstream.sh` 每 5 分钟轮询 `docs` 与 `themes/zola-sep`；任一指针有变才构建。
 - `workflow_dispatch` 的 `sync_docs=true` 手动拉取并部署；`false` 按当前指针重放。
-- 构建链：Rust builder → Zola → `sep-site-tools eager-first-image` → Pagefind → `sep-site-tools metrics` →
-  `zola check` → `sep-site-tools linkcheck` → `upload-pages-artifact` → `deploy-pages`。
+- 构建链：Rust builder（`--site site.toml`）→ Zola → `sepctl eager-first-image` → Pagefind → `sep-site-tools metrics` →
+  `zola check` → `sepctl linkcheck` → `sepctl smoke` → `upload-pages-artifact` → `deploy-pages`。
 - 部署工作流按 job 收权限：`sync` 才要 `contents: write`，`build` 只读，`deploy` 只要
-  `pages: write`＋`id-token: write`；Zola 钉 `0.23.6`，Pagefind 钉 `1.6.0`（SHA-256 钉值），Bun 只用于浏览器 QA。
+  `pages: write`＋`id-token: write`；Zola 钉 `0.23.6`，Pagefind 钉 `1.6.0`（SHA-256 钉值）；站点 QA 全部 Rust，不含 Bun/Playwright。
 
 ## 内容布局（GitBook 兼容）
 

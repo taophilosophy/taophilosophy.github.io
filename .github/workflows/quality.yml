@@ -2,12 +2,8 @@ name: quality
 
 # 浏览器级质量测试（CSP／MathJax／搜索／导航屏／布局／axe／零外联）。
 #
-# 2026-12-09 用户裁定：**测试允许 Bun**。构建与部署链已去 Bun
-# （builder/Zola/Pagefind/预算/链接检查均为 Rust），Bun + Playwright
-# 只用于浏览器 QA，不进入部署路径。
-#
-# 该工作流依赖 package.json 中的 @playwright/test 与 @axe-core/playwright，
-# 以及 pagefind 二进制（生成搜索索引供搜索用例使用）。
+# 2026-12-20 起改用主题 Rust 浏览器套件（sepctl browser，--features browser），
+# 不再安装 Bun / Playwright / node_modules；本工作流只用于站点级 QA，不在部署路径。
 
 on:
   push:
@@ -20,15 +16,14 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - name: 检出代码
+      - name: 检出代码（含 docs 与 themes 子模块）
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
+          submodules: true
           persist-credentials: false
-
-      - name: 检出主题子模块
-        run: git submodule update --init --depth 1 themes/zola-sep
 
       - name: 安装 Zola 0.23.6
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
@@ -40,20 +35,39 @@ jobs:
         with:
           toolchain: stable
 
-      - name: 安装 Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
+      - name: 安装 Pagefind（extended + 钉值 SHA-256）
+        run: |
+          set -euo pipefail
+          version="1.6.0"
+          asset="pagefind_extended-v${version}-x86_64-unknown-linux-musl.tar.gz"
+          base="https://github.com/Pagefind/pagefind/releases/download/v${version}"
+          expected="20a992fd64af2ee4fbf39b99245a1135303b6813f79af7ac72a5e27247919b07"
+          curl -fsSL --proto '=https' --proto-redir '=https' -o "${asset}" "${base}/${asset}"
+          echo "${expected}  ${asset}" | sha256sum -c -
+          tar -xzf "${asset}" -C "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/pagefind_extended" /usr/local/bin/pagefind
+          pagefind --version
 
-      - name: 安装依赖（Bun）
-        run: bun install --frozen-lockfile
+      - name: 构建内容（Rust 构建器）
+        run: |
+          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-builder -- \
+            --docs docs --out content --static static --site site.toml
 
-      - name: 安装 Chromium
-        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: 浏览器质量测试（首页；CSP／MathJax／搜索／导航屏／布局／axe／零外联）
+        run: |
+          cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser -- \
+            browser --target local --build --fail-on serous --only / \
+              --axe themes/zola-sep/tests/vendor/axe-core/axe.min.js \
+              --allowlist themes/zola-sep/tests/browser/allowlist.toml \
+              --out reports/browser-home.json
 
-      - name: 浏览器质量测试（CSP／MathJax／搜索／导航屏／布局／axe／零外联）
-        # pretest:quality（tests/quality/build-demo.sh）先重建主题 demo（本地 base_url）与 Pagefind 索引。
-        run: bun run test:quality
+      - name: 浏览器质量测试（词条页）
+        run: |
+          cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser -- \
+            browser --target local --build --fail-on serous --only /a/abduction/ \
+              --axe themes/zola-sep/tests/vendor/axe-core/axe.min.js \
+              --allowlist themes/zola-sep/tests/browser/allowlist.toml \
+              --out reports/browser-entry.json
 
       - name: 构建器测试（路径边界／数学契约／目录生成）
         run: cargo test --locked --manifest-path builder/Cargo.toml
