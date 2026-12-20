@@ -56,7 +56,7 @@ jobs:
       - name: 浏览器质量测试（首页；CSP／MathJax／搜索／导航屏／布局／axe／零外联）
         run: |
           cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser -- \
-            browser --target local --build --fail-on serous --only / \
+            browser --target local --build --fail-on serious --only / \
               --axe themes/zola-sep/tests/vendor/axe-core/axe.min.js \
               --allowlist themes/zola-sep/tests/browser/allowlist.toml \
               --out reports/browser-home.json
@@ -64,7 +64,7 @@ jobs:
       - name: 浏览器质量测试（词条页）
         run: |
           cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser -- \
-            browser --target local --build --fail-on serous --only /a/abduction/ \
+            browser --target local --build --fail-on serious --only /a/abduction/ \
               --axe themes/zola-sep/tests/vendor/axe-core/axe.min.js \
               --allowlist themes/zola-sep/tests/browser/allowlist.toml \
               --out reports/browser-entry.json

@@ -79,7 +79,7 @@ jobs:
       - name: 检查是否有更改
         id: check
         run: |
-          if git diff --quiet; then
+          if git diff --quiet docs themes/zola-sep; then
             echo "changes_made=false" >> "$GITHUB_OUTPUT"
           else
             echo "changes_made=true" >> "$GITHUB_OUTPUT"
@@ -88,9 +88,11 @@ jobs:
       - name: 提交子模块指针
         if: ${{ steps.check.outputs.changes_made == 'true' }}
         run: |
-          git add docs themes/zola-sep
-          git commit -m "sync docs+themes [skip ci]"
-          git push || (git pull --rebase origin main && git push)
+          if ! git diff --quiet docs themes/zola-sep; then
+            git add docs themes/zola-sep
+            git commit -m "sync docs+themes [skip ci]"
+            git push || (git pull --rebase origin main && git push)
+          fi
 
   nothing:
     needs: sync
