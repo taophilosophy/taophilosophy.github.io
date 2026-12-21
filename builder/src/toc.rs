@@ -173,11 +173,6 @@ impl AliasIndex {
         Ok(count)
     }
 
-    /// 索引条目数（诊断用）。
-    pub fn len(&self) -> usize {
-        self.by_text.len()
-    }
-
     /// 解析 `see` 文本：可能有多目标（`；`/`;`/`、` 分隔），全部命中才算成功。
     ///
     /// 只用 1.1 阶段已有的权威口径，不做相似度或模糊打分：
@@ -411,21 +406,6 @@ pub fn build_summary_toc(
     aliases: &AliasIndex,
 ) -> (Toc, BuildReport) {
     let mut report = BuildReport::default();
-    if std::env::var("SEP_TOC_DEBUG").is_ok() && book == "a" && lang == "zh" {
-        eprintln!(
-            "debug: alias_index_size={} pages={}",
-            aliases.len(),
-            pages.len()
-        );
-        for line in summary_markdown
-            .lines()
-            .filter(|l| l.contains("——见"))
-            .take(1)
-        {
-            eprintln!("debug: line={line}");
-            eprintln!("debug: parsed={:?}", parse_summary_line(line));
-        }
-    }
     let page_by_key: BTreeMap<&str, &PageRef> = pages.iter().map(|p| (p.key.as_str(), p)).collect();
     let page_by_href: BTreeMap<&str, &PageRef> =
         pages.iter().map(|p| (p.href.as_str(), p)).collect();

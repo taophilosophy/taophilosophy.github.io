@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SEP-CN → Zola 内容构建器。
 //!
 //! 只读内容仓（docs 子模块）的 zh/、en/、baseline/entries.json、README.md、
@@ -1956,9 +1957,10 @@ mod entry_meta_tests {
     };
 
     fn build_with_marker() -> BuildConfig {
-        let mut build = BuildConfig::default();
-        build.reference_note_marker = "原文参考文献已转为脚注引用".to_string();
-        build
+        BuildConfig {
+            reference_note_marker: "原文参考文献已转为脚注引用".to_string(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -1992,7 +1994,7 @@ mod entry_meta_tests {
     #[test]
     fn moves_bibliography_under_references_and_keeps_en_footnotes() {
         let body = "Intro (Kosso 1992)[^kosso-1992] and note.[^note-1]\n\n## References（引用注释）\n\n> 原文参考文献已转为脚注引用：文内“作者-年份”引用组后附 [^key] 标记，完整条目见本文末脚注定义。\n\n## Academic Tools\n\n...\n\n[^kosso-1992]: Kosso, P., 1992. *Reading the Book of Nature*.\n\n[^note-1]: A real note.\n";
-        let mut build = build_with_marker();
+        let build = build_with_marker();
         let out = transform_references(body, "en", &build);
         assert!(out.contains("## References\n"));
         assert!(out.contains("<div class=\"sep-bibliography-marker\"></div>"));
