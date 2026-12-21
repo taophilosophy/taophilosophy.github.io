@@ -35,5 +35,8 @@
 
 - GitHub Pages 不提供自定义响应头（无 `X-Frame-Options`／`Referer-Policy`／CSP 响应头；
   HSTS 由 Pages 提供）——2026-12-09 审计 SEC-07，已接受。
-- `docs` 子模块在构建 job 内 `cargo run -p sep-core` 编译执行（G29 渲染残留扫描）——
-  SEC-08 已接受；分支保护按用户裁定跳过，故按「上游 main 即信任根」记录。
+- SEC-08 已部分收口：G29 渲染残留扫描改为在固定提交的 `sep-core`
+  （`ed748533a`，2026-12-21）上运行（`git checkout` 后 `cargo run --locked`），
+  不再编译执行自动更新的 `docs` main 代码；构建 job 仍以 `themes/zola-sep/tools` 的
+  `sepctl`（主题子模块 main）做产物后处理与门禁，属同一信任模型残余（分支保护按用户
+  裁定跳过，故按「上游 main 即信任根」记录）。

@@ -190,6 +190,9 @@ jobs:
         working-directory: docs
         run: |
           set -euo pipefail
+          # SEC-08 落实：G29 工具钉版。构建期不再编译运行自动更新的 docs main 代码——
+          # 改在固定提交（SEP-CN `ed748533a`，2026-12-21，CI 绿）上跑 sep-core。
+          git checkout --quiet ed748533ad29f337435605987f33291df0c155e1
           cargo run --locked -q -p sep-core -- check render-artifacts \
             --dir "$GITHUB_WORKSPACE/public" --exclude en --exclude zh
 
@@ -197,7 +200,10 @@ jobs:
         # en/ 为镜像原文，残留只报告不改硬门（2026-12-06 用户裁定）
         continue-on-error: true
         working-directory: docs
-        run: cargo run --locked -p sep-core -- check render-artifacts --dir "$GITHUB_WORKSPACE/public/en"
+        run: |
+          # 同 zh 步：先切到钉版提交（幂等；zh 步已切则此处为 no-op）
+          git checkout --quiet ed748533ad29f337435605987f33291df0c155e1
+          cargo run --locked -p sep-core -- check render-artifacts --dir "$GITHUB_WORKSPACE/public/en"
 
       - name: 产物检查
         run: |
