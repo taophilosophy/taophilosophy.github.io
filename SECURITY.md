@@ -40,3 +40,25 @@
   不再编译执行自动更新的 `docs` main 代码；构建 job 仍以 `themes/zola-sep/tools` 的
   `sepctl`（主题子模块 main）做产物后处理与门禁，属同一信任模型残余（分支保护按用户
   裁定跳过，故按「上游 main 即信任根」记录）。
+
+## CodeQL 告警处置（2026-12-21）
+
+本仓 CodeQL default setup 现仅分析 `actions` 语言（2026-12-20 起）；2026-12-09／14 旧分析
+（commit `11b10767a`）留下的 74 条开放告警于 2026-12-21 逐条驳回留档（0 条开放）：
+
+| 规则 | 条数 | 位置 | 驳回理由 |
+| ---- | ---- | ---- | ---- |
+| `py/path-injection` | 19 | `tools/metrics.py`、`tools/linkcheck.py`、`tools/eager_first_image.py` | won't fix：文件已删除（站点工具迁 Rust，commit `c193705`）；当前树无此文件 |
+| `rust/path-injection` | 2 | `builder/src/bin/site_tools.rs` | won't fix：同上，`site_tools` 已随 `c193705` 删除 |
+| `rust/path-injection` | 45 | `builder/tests/security.rs`、`builder/src/main.rs` 的 `#[cfg(test)]` 模块、`builder/src/toc_build.rs` 的 `#[cfg(test)]` 模块 | used in tests：路径边界回归用例故意传入越界路径断言被拒绝，或 temp_dir 夹具读写 |
+| `rust/log-injection` | 4 | `builder/src/main.rs`、`builder/tests/security.rs` 测试代码 | used in tests |
+| `rust/unsafe-deserialization` | 1 | `builder/src/toc_build.rs` 测试代码 | used in tests |
+| `rust/path-injection` | 8 | `builder/src/main.rs`、`builder/src/toc_build.rs` 生产路径 | won't fix：本地构建器 CLI；`docs` 为可信子模块输入（见上「信任模型」），输出经 `guarded_output`／`safe_output_dir` 边界校验、`walk_dir`／`copy_dir` 拒符号链接，仓库不以服务形态暴露 |
+
+## SonarQube Cloud 告警范围（2026-12-21）
+
+本仓 SonarQube Cloud 项目走 Automatic Analysis（GitHub App，无 CI 工作流）。此前把 `docs/`
+（SEP-CN 子模块）与 `themes/zola-sep/`（主题子模块）一并扫入，产生 150 条落在子模块历史脚本／
+测试快照上的告警（这些文件由各自仓库的 SonarQube Cloud 项目负责）。现由仓库根
+`.sonarcloud.properties` 的 `sonar.exclusions=docs/**,themes/**` 排除两个子模块，壳仓只分析
+自有代码（`builder/`、`tests/`、`.github/`、`tools/poll-upstream.sh`）。
