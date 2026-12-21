@@ -1,103 +1,45 @@
 # taophilosophy.github.io
 
-**请勿向本仓的子模块提交 PR；内容与主题的 PR 请分别提交到 <https://github.com/taophilosophy/SEP-CN> 与 <https://github.com/taophilosophy/zola-sep>。**
+《斯坦福哲学百科全书》(SEP) 简体中文阅读站的 GitHub Pages 构建壳。
+站点内容在 `docs/`（SEP-CN 内容仓子模块），主题在 `themes/zola-sep`（通用 Zola 主题）；
+构建设施全部由主题的 Rust 工具 `sepctl` 提供。
 
-## 架构
+## 构建
 
-本仓是 GitHub Pages 构建壳：
-
-- `docs/`：SEP-CN 内容子模块（`zh/`、`en/`、`baseline/`、`public/`）。
-- `themes/zola-sep`：主题子模块（钉提交）。模板、CSS/JS、MathJax 4.1.3（含 SRE）、中文字体、littlefoot、i18n 词典与 `sepctl` 工具都在主题仓。
-- `builder/`：Rust 内容构建器，把 GitBook 布局的 `docs/` 暂存为 Zola `content/`（原生多语言、显式 URL、锚点、作者、日期、版本钉）。构建器 `--site site.toml` 读取 `[build]` 显示文案，不消费主题渲染字段。
-- `zola.toml`：Zola 引擎配置（`base_url`、`default_language` + `[languages]`、Markdown、slugify、link_checker）与主题选项覆盖；不含品牌与导航。
-- `site.toml`：SEP 站点身份（品牌、副标题、导航、语言显示名、仓库、编辑入口、分享图与 `[build]` 表）；主题在渲染时用 Zola `load_data` 读取，按语言取值。
-- 三层分工：**主题**（模板/样式/文案/i18n 默认值/工具）／**Zola 配置与主题选项**（`zola.toml`）／**SEP 站点身份与构建文案**（`site.toml`），互不复制。
-- `content/`、`static/`、`public/` 均为构建产物（gitignore）。
-
-```text
-docs/（子模块） ──► builder（Rust，读 site.toml [build]） ──► content/ + static/
-                                      │
-                                      ▼
-                                  zola build ──► public/ ──► Pagefind ──► Pages
-                                      ▲
-                     site.toml ───────┘（主题 load_data + builder --site）
-```
-
-## 本地构建
-
-前置：Rust stable、Zola 0.23.6（二进制需在 `PATH`）、Pagefind extended（独立二进制在 `PATH`；CI 用钉值 SHA-256 安装）；浏览器 QA 另需 Chrome 与 Rust `sepctl --features browser`。不需要 Bun/Node/Playwright。
+需要 Zola 0.23.6、Rust stable、Pagefind（extended 版）：
 
 ```sh
-git clone --recurse-submodules https://github.com/taophilosophy/taophilosophy.github.io
-cd taophilosophy.github.io
-S='cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --'
-cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-builder -- \
-  --docs docs --out content --static static --site site.toml
-zola build --minify
-$S eager-first-image public
-pagefind --site public
-$S site-metrics --public public --theme themes/zola-sep --budgets tests/site-budgets.toml
-$S check-site site.toml
-zola check --skip-external-links
-$S linkcheck public --ignore tools/linkcheck-ignore.txt
-$S smoke public --cases tests/deploy-smoke.toml
-zola serve          # 本地预览
-```
-
-构建链按步拆开（与 `.github/workflows/deploy.yml` 同口径）：
-
-```sh
-# 1 内容暂存（docs/ → content/ 与 static/；[build] 文案读 site.toml）
-cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-builder -- \
-  --docs docs --out content --static static --site site.toml
-# 2 渲染
-zola build --minify
-# 3 首屏图片去 loading=lazy（Chrome LazyLoadImageIssue）
-cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- eager-first-image public
-# 4 Pagefind 索引
-pagefind --site public
-# 5 产物体积预算与 metrics.json（超限退出 1）
+# 一条命令完成：GitBook 布局暂存 → zola build → Pagefind → 首图优化 → 检查
 cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- \
-  site-metrics --public public --theme themes/zola-sep --budgets tests/site-budgets.toml
-# 6 构建器单测（路径边界、数学契约、目录）
-cargo test --locked --manifest-path builder/Cargo.toml
+  site build --minify --check
+# 本地预览
+zola serve
 ```
 
-浏览器质量测试由 `.github/workflows/quality.yml` 在 push/PR 上运行，调用主题 Rust 套件 `sepctl browser`：
-CSP 违规、MathJax、Pagefind、导航屏焦点陷阱、布局、axe 与零外联；不再使用 Bun / Playwright。
+或直接 `cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- site build --skip-pagefind`。
 
-```sh
-cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser -- \
-  browser --target local --build --fail-on serious --only / \
-    --axe themes/zola-sep/tests/vendor/axe-core/axe.min.js \
-    --allowlist themes/zola-sep/tests/browser/allowlist.toml \
-    --out reports/browser-home.json
-```
+常见编辑只看三个地方：`zola.toml`（Zola 引擎 + 主题选项 `[extra.sep]` + 站点身份
+`[extra.sep.site]`）、`docs/`（内容子模块）、`themes/zola-sep`（主题子模块）；
+站点配置不再需要单独的 `site.toml`（旧文件仍被主题兼容读取）。
 
 ## 部署
 
-`.github/workflows/deploy.yml`：
+`.github/workflows/deploy.yml` 只有一个构建来源：检出子模块 → 主题复合 action
+`site-build`（装 Zola/Rust/Pagefind 并 `sepctl site build --minify --check`）→
+体积预算、渲染残留扫描 → `upload-pages-artifact` → `deploy-pages`。
+推送 `main` 即部署；定时任务每 6 小时开 320 分钟窗口轮询上游子模块，有变则构建并部署。
+GitHub 仓库 Settings → Pages → Source 必须选 **GitHub Actions**。
 
-- `schedule`（UTC 00:17／06:17／12:17／18:17，每日 4 拍）开窗口，窗口内 `tools/poll-upstream.sh` 每 5 分钟轮询 `docs` 与 `themes/zola-sep`；任一指针有变才构建。
-- `workflow_dispatch` 的 `sync_docs=true` 手动拉取并部署；`false` 按当前指针重放。
-- 构建链：Rust builder（`--site site.toml`）→ Zola → `sepctl eager-first-image` → Pagefind → `sepctl site-metrics` →
-  `zola check` → `sepctl linkcheck` → `sepctl smoke` → `upload-pages-artifact` → `deploy-pages`。
-- 部署工作流按 job 收权限：`sync` 才要 `contents: write`，`build` 只读，`deploy` 只要
-  `pages: write`＋`id-token: write`；Zola 钉 `0.23.6`，Pagefind 钉 `1.6.0`（SHA-256 钉值）；站点 QA 全部 Rust，不含 Bun/Playwright。
+## 内容布局
 
-## 内容布局（GitBook 兼容）
+- `docs/zh/`：默认语言（站点根 `/`）；`docs/en/`：英文镜像（`/en/`）。
+- `docs/zh/SUMMARY.md` 定义目录顺序与分组；`docs/zh/mu-lu-s.md` 为分类目录。
+- 词条为目录式 URL：`/a/abduction/`（中文）、`/en/a/abduction/`（英文）。
+- `docs/html/` 是上游 HTML 冻结副本；`docs/public/` 只放站点自有静态物
+  （`favicon.ico`、`logo.svg`、`og-cover.png`）。详细约定见 `themes/zola-sep/docs/guide/`。
+- 页面渲染转换（剥离重复首发/修订/作者行、文献回列、参考链接本地化等）由
+  `sepctl site build` 的 `sep-cn` 预设层完成，不改源文件。
 
-| GitBook 约定 | 站点行为 |
-| ---- | ---- |
-| `README.md` | 目录的 section 首页（`_index.md`） |
-| `SUMMARY.md` | 目录顺序与分组（`weight` / 卷名）；构建器读取，不发布 |
-| `SUMMARY-en.md` | 同上，英文侧忽略 |
-| `<letter>/<slug>.md` | 词条页 `/a/abduction/` |
-| `assets/` | 词条图片；zh → `/assets/…`，en → `/en/assets/…` |
+## 许可
 
-- `docs/zh/`：中文正文与登记册；默认语言，输出在站点根。
-- `docs/en/`：英文 Markdown 镜像，输出在 `/en/`。
-- `docs/html/`：原始 HTML（冻结，ADR-0062）。
-- `docs/public/`：只放站点自有静态物（`favicon.ico`、`logo.svg`、`og-cover.png`）；builder
-  对其实施允许清单，未知文件直接失败，避免书稿仓覆盖主题的 `js/`、`css/`、`fonts/`、`mathjax/`。
-- URL：zh `/a/abduction/`，en `/en/a/abduction/`；旧 `/zh/…` 由 `aliases` 重定向保留。
+见 `LICENSE`；内容与主题各自的许可见 `docs/` 与 `themes/zola-sep/LICENSE`。

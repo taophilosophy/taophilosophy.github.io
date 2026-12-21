@@ -1,10 +1,6 @@
 name: quality
 
-# 浏览器级质量测试（CSP／MathJax／搜索／导航屏／布局／axe／零外联）。
-#
-# 2026-12-20 起改用主题 Rust 浏览器套件（sepctl browser，--features browser），
-# 不再安装 Bun / Playwright / node_modules；本工作流只用于站点级 QA，不在部署路径。
-
+# 站点级浏览器 QA：主题复合 action 构建 → sepctl browser（CSP／MathJax／搜索／布局／axe／零外联）。
 on:
   push:
   pull_request:
@@ -18,60 +14,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: 检出代码（含 docs 与 themes 子模块）
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           submodules: true
           persist-credentials: false
 
-      - name: 安装 Zola 0.23.6
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - name: 构建站点
+        uses: ./themes/zola-sep/.github/actions/site-build
         with:
-          tool: zola@0.23.6
+          args: --minify
 
-      - name: 安装 Rust
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-          components: clippy
-
-      - name: 安装 Pagefind（extended + 钉值 SHA-256）
+      - name: 浏览器质量测试（首页与词条页）
         run: |
-          set -euo pipefail
-          version="1.6.0"
-          asset="pagefind_extended-v${version}-x86_64-unknown-linux-musl.tar.gz"
-          base="https://github.com/Pagefind/pagefind/releases/download/v${version}"
-          expected="20a992fd64af2ee4fbf39b99245a1135303b6813f79af7ac72a5e27247919b07"
-          curl -fsSL --proto '=https' --proto-redir '=https' -o "${asset}" "${base}/${asset}"
-          echo "${expected}  ${asset}" | sha256sum -c -
-          tar -xzf "${asset}" -C "$RUNNER_TEMP"
-          install -m 0755 "$RUNNER_TEMP/pagefind_extended" /usr/local/bin/pagefind
-          pagefind --version
+          S='cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser --'
+          AXE='themes/zola-sep/tests/vendor/axe-core/axe.min.js'
+          ALLOW='themes/zola-sep/tests/browser/allowlist.toml'
+          $S browser --target local --build --fail-on serious --only / \
+            --axe "$AXE" --allowlist "$ALLOW" --out reports/browser-home.json
+          $S browser --target local --build --fail-on serious --only /a/abduction/ \
+            --axe "$AXE" --allowlist "$ALLOW" --out reports/browser-entry.json
 
-      - name: 构建内容（Rust 构建器）
-        run: |
-          cargo run --locked --release --manifest-path builder/Cargo.toml --bin sep-site-builder -- \
-            --docs docs --out content --static static --site site.toml
-
-      - name: 浏览器质量测试（首页；CSP／MathJax／搜索／导航屏／布局／axe／零外联）
-        run: |
-          cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser -- \
-            browser --target local --build --fail-on serious --only / \
-              --axe themes/zola-sep/tests/vendor/axe-core/axe.min.js \
-              --allowlist themes/zola-sep/tests/browser/allowlist.toml \
-              --out reports/browser-home.json
-
-      - name: 浏览器质量测试（词条页）
-        run: |
-          cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser -- \
-            browser --target local --build --fail-on serious --only /a/abduction/ \
-              --axe themes/zola-sep/tests/vendor/axe-core/axe.min.js \
-              --allowlist themes/zola-sep/tests/browser/allowlist.toml \
-              --out reports/browser-entry.json
-
-      - name: 构建器测试（路径边界／数学契约／目录生成）
-        run: cargo test --locked --manifest-path builder/Cargo.toml
-
-      - name: 构建器 Clippy（含禁 unsafe）
-        run: cargo clippy --locked --manifest-path builder/Cargo.toml --all-targets -- -D warnings -D unsafe_code
+      - name: 构建器测试
+        run: cargo test --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl-site

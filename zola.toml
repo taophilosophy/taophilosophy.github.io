@@ -62,3 +62,54 @@ math = true
 pagefind = true
 # 页脚只保留一句话（彫刻工藝研究社 © 2024-2026），不显示 GitHub/问题反馈/许可。
 footer_meta = false
+
+# 站点身份（2.2 起统一写入 zola.toml 的 [extra.sep.site]；旧 site.toml 已并入此处，
+# 主题与构建器都优先读这里，旧 site.toml/sep-site.toml 仍作为兼容回退保留支持）。
+[extra.sep.site]
+github = "https://github.com/taophilosophy/SEP-CN"
+license = "CC BY-NC-SA 4.0"
+logo = "logo.svg"
+og_image = "og-cover.png"
+edit_base = "https://github.com/taophilosophy/SEP-CN/edit/main/"
+
+[extra.sep.site.brand]
+zh = "斯坦福哲学百科全书"
+en = "Stanford Encyclopedia of Philosophy"
+
+[extra.sep.site.tagline]
+zh = "彫刻工藝研究社 © 2024-2026"
+en = "彫刻工藝研究社 © 2024-2026"
+
+[extra.sep.site.description]
+zh = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目：按卷册阅读，含原文镜像、术语表与版本钉。"
+en = "English source text of the Stanford Encyclopedia of Philosophy, mirrored for the SEP-CN translation project."
+
+[extra.sep.site.language_labels]
+zh = "简体中文"
+en = "English"
+
+# 站点构建器显示文案（主题不消费；缺省时构建器回退内容自带的标题/日期）。
+[extra.sep.site.build]
+summary_title = { zh = "SEP 原版中文目录", en = "SEP Original Chinese Catalog" }
+home_fallback_title = { zh = "斯坦福哲学百科全书简体中文版", en = "Stanford Encyclopedia of Philosophy" }
+supplement_suffix = { zh = "（补充材料）", en = " (Supplement)" }
+date_formats = { zh = "{year}年{month}月{day}日" }
+reference_note_marker = "原文参考文献已转为脚注引用"
+
+# 顶部导航。<48rem 进入导航屏；langs 限定条目出现的语言。
+[[extra.sep.site.nav]]
+key = "nav_home"
+path = "@/_index.md"
+labels = { zh = "首页", en = "Home" }
+
+[[extra.sep.site.nav]]
+key = "nav_persons"
+url = "/ren-ming-biao/"
+langs = ["zh"]
+labels = { zh = "人名表" }
+
+[[extra.sep.site.nav]]
+key = "nav_glossary"
+url = "/shu-yu-biao/"
+langs = ["zh"]
+labels = { zh = "术语表" }
