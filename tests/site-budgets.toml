@@ -9,7 +9,9 @@ other_p95_kb = 60.0
 max_html_kb = 2500.0
 fonts_css_gzip_kb = 60.0
 css_gzip_kb = 90.0
-js_gzip_kb = 30.0
+# 主题 JS 自托管（MathJax SVG 可访问名增量标记 + 侧栏滚动 rAF 批处理）增加约 9 KB 源码 /
+# ~0.9 KB gzip；30 → 32 KB（实测 30.7 KB，留 1.3 KB 余量；不引入任何新第三方脚本）。
+js_gzip_kb = 32.0
 mathjax_gzip_kb = 700.0
 mathjax_fonts_gzip_kb = 3600.0
 sre_worker_gzip_kb = 220.0
