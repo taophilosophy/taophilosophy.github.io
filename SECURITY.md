@@ -1,7 +1,7 @@
 # 安全策略（SECURITY.md）
 
-本仓是 SEP-CN 阅读站的部署壳：Rust 构建器（`builder/`）、部署与质量工作流（`.github/workflows/`）、
-上游轮询（`tools/poll-upstream.sh`）与站点配置（`site.toml`／`zola.toml`）。
+本仓是 SEP-CN 阅读站的部署壳：主题与构建器在 `themes/zola-sep` 子模块（`sepctl`）、部署与质量工作流（`.github/workflows/`）、
+上游轮询（`tools/poll-upstream.sh`）与站点配置（`zola.toml` 的 `[extra.sep]` / `[extra.sep.site]`）。
 
 ## 支持版本
 
@@ -29,7 +29,7 @@
 - 信任模型：`docs/`、`themes/zola-sep/` 的 `main` 上游提交经壳仓 sync 自动部署（ADR-0064）——
   上游 `main` 即构建信任根（SECURITY-AUDIT-2026-12-09 SEC-08 已接受）；仓库设置已启用
   `sha_pinning_required`、默认工作流令牌 `read`、`allowed_actions` 白名单。
-- `site.toml` 来自本仓（可信）；`sepctl check-site` 校验其身份字面量与 scheme。
+- 站点身份配置来自本仓 `zola.toml` 的 `[extra.sep.site]`（可信）；`sepctl check-site` 校验其身份字面量与 scheme（旧 `site.toml`/`sep-site.toml` 仅作兼容读取）。
 
 ## 已知非漏洞
 

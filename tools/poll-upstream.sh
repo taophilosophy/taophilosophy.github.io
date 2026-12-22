@@ -24,6 +24,17 @@ WINDOW="${WINDOW:-0}"
 INTERVAL="${INTERVAL:-300}"
 ROOT="${1:-.}"
 
+case "$WINDOW" in ''|*[!0-9]*) echo "error: WINDOW 必须是非负整数（分钟）：$WINDOW" >&2; exit 2 ;; esac
+case "$INTERVAL" in ''|*[!0-9]*) echo "error: INTERVAL 必须是正整数（秒）：$INTERVAL" >&2; exit 2 ;; esac
+if [ "$INTERVAL" -lt 1 ] || [ "$INTERVAL" -gt 3600 ]; then
+  echo "error: INTERVAL 必须在 1–3600 秒之间：$INTERVAL" >&2
+  exit 2
+fi
+if [ "$WINDOW" -gt 720 ]; then
+  echo "error: WINDOW 不得超过 720 分钟（12 小时）：$WINDOW" >&2
+  exit 2
+fi
+
 DOCS_URL="${DOCS_URL:-https://github.com/taophilosophy/SEP-CN.git}"
 THEME_URL="${THEME_URL:-https://github.com/taophilosophy/zola-sep}"
 

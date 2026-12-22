@@ -51,6 +51,24 @@ jobs:
               sha=${spec##*@}
               name=${spec%@*}
               label=$(echo "${line#*#}" | sed -E 's/^[[:space:]]+//; s/[^A-Za-z0-9._-].*$//; s/[[:space:]]+$//')
+              # 同仓注册物（如 deploy-pages.yml 内的 taophilosophy/zola-sep/.github/actions/...@v2）：
+              # 它与调用方工作流来自同一标签、同一提交，SHA 钉版不增加任何边界；
+              # 允许同仓 v* 标签引用，只核对标签存在。跨仓引用仍必须是 40 位 SHA。
+              case "$name" in
+                "${GITHUB_REPOSITORY}/"*)
+                  case "$label" in
+                    v*)
+                      if gh api "repos/${GITHUB_REPOSITORY}/git/refs/tags/${label}" >/dev/null 2>&1; then
+                        echo "ok   $name@$label（同仓标签）"
+                        checked=$((checked + 1))
+                      else
+                        echo "FAIL $f: 同仓标签 $label 不存在：$spec"; fail=1
+                      fi
+                      continue
+                      ;;
+                  esac
+                  ;;
+              esac
               case "$sha" in
                 *[!0-9a-f]*) echo "FAIL $f: 钉版不是 40 位小写 hex：$spec"; fail=1; continue ;;
               esac

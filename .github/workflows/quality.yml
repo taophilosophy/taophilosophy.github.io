@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
     runs-on: ubuntu-latest
@@ -23,7 +27,8 @@ jobs:
       - name: 构建站点
         uses: ./themes/zola-sep/.github/actions/site-build
         with:
-          args: --minify
+          # --check：PR 上同时跑站内链接/锚点检查与部署烟雾断言，避免坏链只到部署才发现。
+          args: --minify --check
 
       - name: 浏览器质量测试（首页与词条页）
         run: |

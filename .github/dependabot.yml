@@ -1,18 +1,11 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
-
 version: 2
+# 站点壳仓只维护 GitHub Actions 依赖（主题与内容在子模块里，由各自仓库维护）。
 updates:
-  # 本仓已无 npm/Bun 构建依赖（specs/079 no-node 契约）；Rust 依赖按 Cargo 生态更新。
-  - package-ecosystem: "cargo"
-    directory: "/builder"
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      # Check for updates to GitHub Actions every day
-      interval: "daily"
+      interval: weekly
+      day: monday
+    groups:
+      github-actions:
+        patterns: ["*"]
