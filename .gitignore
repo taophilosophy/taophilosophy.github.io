@@ -228,3 +228,5 @@ themes/zola-sep-dev/
 # 本地测试/工具产物
 test-results/
 blob-report/
+# sepctl browser / 质量工作流的本地报告（与主题仓 reports/ 口径一致）
+reports/
