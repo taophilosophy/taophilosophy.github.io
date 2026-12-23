@@ -61,4 +61,4 @@
 （SEP-CN 子模块）与 `themes/zola-sep/`（主题子模块）一并扫入，产生 150 条落在子模块历史脚本／
 测试快照上的告警（这些文件由各自仓库的 SonarQube Cloud 项目负责）。现由仓库根
 `.sonarcloud.properties` 的 `sonar.exclusions=docs/**,themes/**` 排除两个子模块，壳仓只分析
-自有代码（`builder/`、`tests/`、`.github/`、`tools/poll-upstream.sh`）。
+自有代码（`tests/`、`.github/`、`tools/poll-upstream.sh`、`zola.toml` 与根级文档；原 `builder/` 已迁入主题仓 `tools/sepctl-site`）。

@@ -1,11 +1,9 @@
 # 代码归属：安全相关文件需评审
-.github/workflows/ @ykla
-.github/CODEOWNERS @ykla
-.github/SECURITY.md @ykla
-builder/ @ykla
+# 路径以当前仓库树为准（builder/ 已迁入主题仓 tools/sepctl-site；site.toml/.github/SECURITY.md 已删除）
+.github/ @ykla
 tools/ @ykla
 tests/ @ykla
-site.toml @ykla
 zola.toml @ykla
 .gitmodules @ykla
+.sonarcloud.properties @ykla
 SECURITY.md @ykla

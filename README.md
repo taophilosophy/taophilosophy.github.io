@@ -36,7 +36,7 @@ GitHub 仓库 Settings → Pages → Source 必须选 **GitHub Actions**。
 - `docs/zh/SUMMARY.md` 定义目录顺序与分组；`docs/zh/mu-lu-s.md` 为分类目录。
 - 词条为目录式 URL：`/a/abduction/`（中文）、`/en/a/abduction/`（英文）。
 - `docs/html/` 是上游 HTML 冻结副本；`docs/public/` 只放站点自有静态物
-  （`favicon.ico`、`logo.svg`、`og-cover.png`）。详细约定见 `themes/zola-sep/docs/guide/`。
+  （`favicon.ico`、`logo.svg`、`og-cover.png`）。详细约定见 `themes/zola-sep/content/docs/`。
 - 页面渲染转换（剥离重复首发/修订/作者行、文献回列、参考链接本地化等）由
   `sepctl site build` 的 `sep-cn` 预设层完成，不改源文件。
 
