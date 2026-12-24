@@ -88,18 +88,24 @@ jobs:
           cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- \
             site-metrics --public public --theme themes/zola-sep --budgets tests/site-budgets.toml
 
+      # 渲染残留扫描：用 docs 子模块当前指针自带的 sep-core（`--locked` 锁同一
+      # Cargo.lock），对已构建的 public/ 做只读谓词扫描。
+      #
+      # 2026-12-24 修正：原实现 `git checkout --quiet ed748533a…` 把扫描器钉在
+      # 2026-12-21 的固定提交（SEC-08 想让构建期不编译可变代码）；但 2026-12-23
+      # 内容仓重整（`2fa8fe1b`）重写了历史，该对象已从远端消失，两次部署因此
+      # 在 `git checkout` 处 exit 128。历史改写后「钉某提交」失去载体，且扫描器
+      # 只需对产物做只读判定、不修改内容仓，故改为跟随子模块指针。
       - name: 渲染残留扫描（zh 硬门）
         working-directory: docs
         run: |
           set -euo pipefail
-          git checkout --quiet ed748533ad29f337435605987f33291df0c155e1
           cargo run --locked -q -p sep-core -- check render-artifacts --dir "$GITHUB_WORKSPACE/public" --exclude en --exclude zh
 
       - name: 渲染残留扫描（en 报告）
         continue-on-error: true
         working-directory: docs
         run: |
-          git checkout --quiet ed748533ad29f337435605987f33291df0c155e1
           cargo run --locked -q -p sep-core -- check render-artifacts --dir "$GITHUB_WORKSPACE/public/en"
 
       - name: 上传 Pages 产物
