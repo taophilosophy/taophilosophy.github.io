@@ -13,8 +13,32 @@ generate_sitemap = true
 generate_robots_txt = true
 
 skip_content_templating = ["**/*.md"]
-# TOC JSON 是构建期数据，只给 load_data 读；不作为页面资产发布。
-ignored_content = ["toc.*.json"]
+
+# TOC／侧栏 JSON 是构建期数据：只由模板 load_data 读取，不随页面资产发布。
+#
+# 匹配语义（Zola 0.23.6 实测，勿改回 `toc.*.json`）：
+#   * Zola 把 `ignored_content` 原样编译成 globset（components/utils/src/globs.rs），
+#     匹配对象是**完整路径**（site/src/lib.rs 传 `path`，utils.rs 的
+#     `find_related_assets` 传资产绝对路径），不是 basename。
+#   * globset 默认 `literal_separator = false`，即 `*` 可以跨 `/`；但 `toc.*.json`
+#     没有 `**/` 前缀时只能整串匹配根目录字面名，无法命中
+#     `content/toc.catalog.a.zh.json` 这类带点号的全名。
+#   * 故必须用 `**/` 前缀：`**/toc.*.json` 按 globset 的 suffix 策略同时匹配
+#     `toc.catalog.a.zh.json` 与 `content/a/toc.doc.a.zh.json`。
+# 三类文件名对照（templates/partials/sidebar.html 与 base.html 的 load_data 路径）：
+#   toc.<lang>.json / toc.json（全站回退）、toc.doc.<key>.<lang>.json（按卷摘要）、
+#   toc.catalog.<key>.<lang>.json（分类目录）。`toc.*.json` 覆盖前两类半，裸
+#   `toc.json` 不含点号分隔的第二段，必须单列一条 `**/toc.json`。
+# sidebar*.json 是主题早期版本的侧栏数据文件名，为兼容旧内容仓一并忽略。
+#
+# 失效条件：Zola 换成 `LiteralSeparator(true)` 的 GlobBuilder（那时 `**/` 仍是
+# 正确写法，无需改动）；或模板改为运行时 fetch 这些 JSON（sidebar.html 目前是
+# 构建期 load_data，nav.js 只抓取渲染好的 HTML 片段，不是 JSON）。
+# 双保险说明：3.0 起 `sepctl site build` 在 zola build 之后、Pagefind 之前会再清理
+# 一次 public/ 的 toc/sidebar JSON（见 themes/zola-sep 的 purge_build_only_assets），
+# 本节配置仍是 `zola build` 直出路径的唯一抑制点；两者同时生效，改错任一仍有另一道。
+# 注意：只靠 `ignored_content` 也必须写对（带 `**/`），否则 zola build 会先泄一次。
+ignored_content = ["**/toc.*.json", "**/toc.json", "**/sidebar*.json"]
 
 [markdown]
 bottom_footnotes = true

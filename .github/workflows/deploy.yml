@@ -2,6 +2,7 @@ name: 站点部署（Zola + sepctl site）
 
 # push / 手动派发（sync_docs=true 拉取上游，false 按当前指针重放）/
 # 定时（UTC 00:17,06:17,12:17,18:17 开 320 分钟窗口，每 5 分钟轮询子模块，有变即构建）。
+# pull_request 不触发部署（只有 quality.yml 在 PR 上跑门禁）。
 on:
   workflow_dispatch:
     inputs:
@@ -52,10 +53,62 @@ jobs:
           git push || (git pull --rebase origin main && git push)
           echo "changes_made=true" >> "$GITHUB_OUTPUT"
 
-  build:
-    needs: sync
+  # 质量前置：直接复用 quality.yml（同一个文件既是独立门禁，也是本工作流的可调用入口），
+  # 因此校验逻辑只有一份，不会与 quality.yml 漂移。
+  #
+  # 背景（2026-12-25 审计）：两条链原本完全独立，10d9038 的 quality 失败而同一提交
+  # deploy 成功——质量不合格的提交可以上线。现在 build 依赖本 job，失败即阻断发布。
+  #
+  # 为什么依赖 sync（而不是与它并行）：
+  #   schedule / workflow_dispatch 档的 sync 可能把子模块指针推到 main 的新提交，随后
+  #   build 用 `ref: main` 构建。若质量前置与 sync 并行，它校验的是「触发时的旧提交」，
+  #   新指针的内容就未经校验上线。让它等 sync 结束、并把与 build 完全相同的 ref 传进去，
+  #   才能保证「被校验的提交 == 被部署的提交」。
+  #   代价：定时档总时长由 max(sync, quality) + build 变为 sync + quality + build，
+  #   最坏多 45 分钟（quality 的 timeout）。push 档 sync 只轮询一次，影响可忽略。
+  #
+  # 注意：调用可复用工作流的 job 只允许 name/uses/with/secrets/strategy/needs/if/
+  # concurrency/permissions/cache-mode 这几个键；`timeout-minutes` 不能写在这里，
+  # 45 分钟超时写在 quality.yml 自身的 job 上（本文件不重复声明）。
+  # permissions 必须显式给：调用方不写时，被调用工作流会拿到仓库默认权限
+  # （可能宽于 contents: read）。
+  #
+  # 为什么条件要带「是否真的需要构建」：
+  #   schedule 档每 6 小时醒一次，上游常常没有变化（sync 成功但 changes_made=false）。
+  #   若质量前置无条件先跑，会每天白烧约 4×25 分钟；这里复用 build 的第二段谓词
+  #   （push / workflow_dispatch / 指针确有更新），无事可做时直接跳过质量前置。
+  #   与 build 天然对齐：quality_gate 被跳过的情形，恰好就是 build 不该跑的情形
+  #   （build 要求 needs.quality_gate.result == 'success'，skipped 一律不构建）。
+  #
+  # 失效条件：若 future 在 build 里新增了「除上述三种之外」的构建理由，必须同步加到这里，
+  # 否则那种新增档位会因质量前置被跳过而永远无法部署（失败是「静默不部署」，不是报错）。
+  quality_gate:
+    needs: [sync]
+    # sync 失败时不再白跑质量（build 也不会启动）；skipped（手动档 sync_docs=false）时要跑。
     if: >-
       always() && (
+        needs.sync.result == 'skipped'
+        || (needs.sync.result == 'success' && (
+          needs.sync.outputs.changes_made == 'true'
+          || github.event_name == 'push'
+          || github.event_name == 'workflow_dispatch'
+        ))
+      )
+    permissions:
+      contents: read
+    uses: ./.github/workflows/quality.yml
+    with:
+      # 与 build 的 checkout `ref` 保持同一表达式：push 用触发提交，其余用 main。
+      ref: ${{ (github.event_name == 'push') && github.sha || 'main' }}
+
+  build:
+    needs: [sync, quality_gate]
+    # 语义保持：sync 成功或 skipped（手动档 sync_docs=false）才构建；
+    # 新增：quality_gate 必须 success，否则一律不构建、不部署。
+    # quality_gate 自己已经要求 sync 成功或 skipped，这里再显式写一遍是为了让本条件
+    # 单独可读（不依赖阅读另一个 job 才敢确信分支语义）。
+    if: >-
+      always() && needs.quality_gate.result == 'success' && (
         needs.sync.result == 'skipped'
         || (needs.sync.result == 'success' && (
           needs.sync.outputs.changes_made == 'true'
@@ -71,9 +124,18 @@ jobs:
       group: pages-2
       cancel-in-progress: false
     steps:
+      # 检出语义（可追溯性优先）：
+      #   * push：用触发提交 github.sha，部署的就是「这次提交」，与 Actions 记录一一对应。
+      #     checkout 收到 40 位 hex 时会当作 commit 直接检出（不解析成分支）。
+      #   * schedule / workflow_dispatch：sync 可能刚推进子模块指针，必须用 ref: main
+      #     才能构建到最新指针。
+      # 已知代价：push 触发时若 sync 顺手提交了指针（提交信息带 [skip ci]，不会再触发
+      # 新的一轮部署），那份新指针要等下一次定时轮询（约 6 小时）才上线。改动本行前
+      # 请先评估这个滞后是否可接受；若不可接受，可改成
+      # `ref: ${{ (github.event_name == 'push' && needs.sync.outputs.changes_made != 'true') && github.sha || 'main' }}`。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: main
+          ref: ${{ (github.event_name == 'push') && github.sha || 'main' }}
           fetch-depth: 0
           submodules: true
           persist-credentials: false
@@ -86,7 +148,65 @@ jobs:
       - name: 站点体积预算
         run: |
           cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- \
-            site-metrics --public public --theme themes/zola-sep --budgets tests/site-budgets.toml
+            site-metrics --public public --theme themes/zola-sep --budgets tests/site-budgets.toml \
+            --out reports/metrics.json
+
+      # 产物清洁断言：构建期数据与构建审计产物都不许出现在公开产物里。
+      #
+      # 为什么需要这一步：`ignored_content` 一旦写错（比如回退成没有 `**/` 前缀的
+      # `toc.*.json`），toc JSON 会被当页面资产复制到 public/ 并随 Pages 上线——
+      # 2026-12-23 的线上产物就确实带着 230 个 toc JSON。配置正确时本步是零成本的
+      # 回归防线（实测配置错误时该断言必红）。
+      #
+      # `site-metrics` 自 3.0 起只写 `--out reports/metrics.json` 并拒绝写进 public/，
+      # 这里仍保留对 public/metrics.json 的防御式删除（旧版/误配时兜底；删除后线上
+      # /metrics.json 为 404）；toc/sidebar JSON 若有残留直接红（不发布）。
+      #
+      # 写法说明：`ls` 无匹配会返回非零，不能用它判空；`find ... -print` 输出为空才
+      # 表示干净，且能一并打印命中的文件路径。`toc.json` 不含第二个点号，`toc.*.json`
+      # 匹配不到它，必须单列。
+      - name: 产物清洁断言
+        run: |
+          set -euo pipefail
+          if [ -f public/metrics.json ]; then
+            echo "删除误入产物的 public/metrics.json（site-metrics 3.0 起写 reports/）"
+            rm -f public/metrics.json
+          fi
+          leftovers=$(find public -type f \
+            \( -name 'toc.*.json' -o -name 'toc.json' -o -name 'sidebar*.json' \) -print | sort)
+          if [ -n "$leftovers" ]; then
+            echo "::error::产物仍含构建期数据（ignored_content 失效或写错）"
+            printf '%s\n' "$leftovers"
+            echo "共 $(printf '%s\n' "$leftovers" | wc -l) 个文件"
+            exit 1
+          fi
+          echo "产物清洁：无 toc/sidebar JSON；public/ 无 metrics.json"
+
+      # 构建 SHA 可追溯：把壳仓与两个子模块的提交写进运行摘要，并在产物根写
+      # public/build-info.json，线上可直接读取「这一版由哪些提交构成」。
+      #
+      # 这是**有意公开**的：文件只含三个公开仓库的提交哈希，不含内部指标、路径或
+      # 任何秘密，故不进产物清洁断言（断言只拦 toc/sidebar/metrics）。
+      # 注意必须在上传 artifact 之前执行，否则不会进入 Pages 产物。
+      - name: 记录构建 SHA（摘要 + public/build-info.json）
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          docs=$(git -C docs rev-parse HEAD)
+          theme=$(git -C themes/zola-sep rev-parse HEAD)
+          printf '{"sha":"%s","docs":"%s","theme":"%s"}\n' "$sha" "$docs" "$theme" \
+            > public/build-info.json
+          {
+            echo "## 构建提交"
+            echo ""
+            echo "| 仓库 | 提交 |"
+            echo "| --- | --- |"
+            echo "| 壳仓（taophilosophy.github.io） | \`$sha\` |"
+            echo "| content（SEP-CN） | \`$docs\` |"
+            echo "| 主题（zola-sep） | \`$theme\` |"
+            echo ""
+            echo "事件：\`$GITHUB_EVENT_NAME\`；线上对应 \`/build-info.json\`。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # 渲染残留扫描：用 docs 子模块当前指针自带的 sep-core（`--locked` 锁同一
       # Cargo.lock），对已构建的 public/ 做只读谓词扫描。

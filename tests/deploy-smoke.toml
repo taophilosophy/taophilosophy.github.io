@@ -1,13 +1,50 @@
 # 部署烟雾断言：数据驱动，不写死在 deploy.yml。
 # 每条的 path 是站内路径（映射到 public/<path>/index.html 或给定 .html 文件）。
 # contains / absent 为字面量匹配；断言失败时 smoke 退出 1。
+# `--check` 让 `sepctl site build` 构建后立即跑本文件，因此这些断言同时是质量门禁。
+# 注意：部署构建带 `--minify`，HTML 属性会去掉引号（如 hreflang=en）。
 
-# 词条页：分类目录面板、导航、SEP 预设的结构化数据（JSON-LD）必须存在。
+# 词条页：分类目录面板、导航、SEP 预设的结构化数据（JSON-LD）与机器日期必须存在。
+# datePublished/citation_publication_date 必须是 ISO/Google Scholar 机器格式（3.0 修复），
+# 展示用本地化文本（「2011年3月9日」）只能出现在题区，不得进入结构化数据。
 [[case]]
 path = "/a/abduction/"
-contains = ["data-catalog-panel=catalog", "sep-nav", "ScholarlyArticle"]
+contains = [
+  "data-catalog-panel=catalog",
+  "sep-nav",
+  "\"@type\":\"ScholarlyArticle\"",
+  "\"datePublished\":\"2011-03-09\"",
+  "citation_publication_date",
+]
 
 # 英文镜像页：正文强调标记不得被渲染层吞掉。
 [[case]]
 path = "/en/s/sophismata/"
 contains = ["<em>insolubilia</em>"]
+
+# 非词条页（/summary/）：只能是 WebPage，不得冒充学术文章或带词条出版日期。
+[[case]]
+path = "/summary/"
+contains = ["sep-nav", "\"@type\":\"WebPage\""]
+absent = ["\"@type\":\"ScholarlyArticle\"", "citation_publication_date", "datePublished"]
+
+# 旧地址别名页（/zh/...）：跳转必须带 noindex + canonical，避免重复入口被索引。
+[[case]]
+path = "/zh/a/abduction/"
+contains = ["noindex, follow", "rel=canonical"]
+absent = ["ScholarlyArticle"]
+
+# 未译骨架词条（仅一行 H1）：3.0 构建器写入 stub 后必须 noindex, follow。
+[[case]]
+path = "/a/abelard/"
+contains = ["noindex, follow"]
+
+# 英文首页：标题不再重复追加站点品牌；自引用 hreflang 必须存在。
+[[case]]
+path = "/en/"
+contains = [
+  "<title>Stanford Encyclopedia of Philosophy — English source text</title>",
+  "hreflang=en",
+  "hreflang=zh",
+  "hreflang=x-default",
+]

@@ -1,25 +1,80 @@
 name: quality
 
 # 站点级浏览器 QA：主题复合 action 构建 → sepctl browser（CSP／MathJax／搜索／布局／axe／零外联）。
+#
+# 两种角色并存（同一个文件，两套用法）：
+#   1. 独立门禁：push / pull_request / workflow_dispatch 直接触发，行为与历史一致；
+#   2. 可复用质量前置：deploy.yml 的 quality_gate job 用
+#      `uses: ./.github/workflows/quality.yml` 调用本文件，检查不过则 build 起不来。
+# `workflow_call` 与其它触发器可以写在同一个 `on:` 里（GitHub 可复用工作流支持
+# 同一文件既暴露可调用入口、又保留自身的直接触发）。
+#
+# 为什么不做成「把检查逻辑复制一份到 deploy.yml」：两份逻辑必然漂移；
+# 2026-12-25 审计已确认 10d9038 的 quality 失败而同一提交 deploy 成功，
+# 即质量不合格的提交能上线，根因就是两条链完全独立。
 on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      # 供调用方指定要校验的提交/引用，使「被校验的提交」与「实际部署的提交」一致。
+      # 不传时（独立触发，或调用的 job 没给 ref）回退到 github.sha，即触发提交。
+      #
+      # 为什么需要它：deploy.yml 的 sync 作业在 schedule/workflow_dispatch 档可能先把
+      # 子模块指针推到 main 的新提交，随后 build 用 `ref: main` 构建——若不把同一个
+      # `main` 传给本工作流，质量门禁会去校验「触发时刻的旧提交」，新指针的内容就
+      # 未经校验上线。因此调用方必须传与 build 完全相同的 ref。
+      #
+      # 失效条件：若调用方 future 改了 build 的检出 ref 却忘了同步改这里，
+      # 门禁与部署又会分叉；两处表达式在 deploy.yml 中并列书写并互相引用注释。
+      ref:
+        description: '要校验的提交或引用（空＝github.sha）'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
-
-concurrency:
-  group: quality-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # concurrency 放在**任务级**而不是工作流级：本文件既被 push/PR/dispatch 直接触发，
+    # 又被 deploy.yml 以 workflow_call 调用；任务级 concurrency 在两种角色下都有明确
+    # 文档语义（工作流级 concurrency 在 called workflow 中的行为官方未说明，不冒这个险）。
+    #
+    # 组名必须按 `github.workflow` 区分：
+    #   单跑时：github.workflow = "quality"；
+    #   被 deploy.yml 调用时：github.workflow = 调用方名称「站点部署（Zola + sepctl site）」。
+    # 若沿用固定 `quality-${{ github.ref }}`，push 到 main 时「单跑的 quality」与「部署内
+    # 的质量前置」会算出同一个组名，而 cancel-in-progress: true 会让两者互相取消——
+    # GitHub 官方文档明确警告调用方与被调用方不要共用 concurrency 组。
+    # （`github` 上下文在 called workflow 里仍指向调用方，所以 ref 拼进来是安全的。）
+    #
+    # 失效条件：若把 cancel-in-progress 改为 false，同名冲突消失，但快速连推会排队而非
+    # 取消旧跑，会白占 runner；若改名后丢掉 `github.ref`，同一分支的并发跑会互相取消。
+    concurrency:
+      group: quality-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # 只在调用方显式给了 ref 时才覆盖检出目标；否则留空。
+          #
+          # 为什么留空而不是 `|| github.sha`：空的 `with.ref` 会被 actions/checkout 当作
+          # 「未指定」，从而完全走默认逻辑（用 github.context.ref + github.context.sha）。
+          # 这对 pull_request 尤其重要——默认会检出 refs/pull/N/merge，而显式写
+          # github.sha（PR 的 merge commit 哈希）会让 checkout 改走「按 SHA fetch」，
+          # 语义与既有行为不同。本文件独立触发时必须保持原样，避免无谓的行为变更。
+          #
+          # 被 deploy 调用时 ref 一定非空（deploy.yml 的 quality_gate 显式传 ref），
+          # 于是校验对象与 build 检出的对象严格同一份。
+          #
+          # 失效条件：若 deploy.yml 的 with.ref 表达式被删或改错，这里会静默回退到默认
+          # 检出（调用方 context），门禁与部署重新分叉且不报错——改 deploy 时必须同时看这里。
+          ref: ${{ inputs.ref }}
           fetch-depth: 0
           submodules: true
           persist-credentials: false
@@ -27,7 +82,9 @@ jobs:
       - name: 构建站点
         uses: ./themes/zola-sep/.github/actions/site-build
         with:
-          # --check：PR 上同时跑站内链接/锚点检查与部署烟雾断言，避免坏链只到部署才发现。
+          # --check：站内链接/锚点检查 + 部署烟雾断言（tests/deploy-smoke.toml）。
+          # 现在 deploy.yml 也复用本文件，所以坏链与新加的 smoke 断言会在「质量前置」
+          # 阶段就拦下，不必等到 build 之后才红。
           args: --minify --check
 
       - name: 浏览器质量测试（首页与词条页）
