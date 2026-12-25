@@ -48,3 +48,17 @@ contains = [
   "hreflang=zh",
   "hreflang=x-default",
 ]
+
+# sitemap：只收录可索引页面；stub 词条（noindex, follow）不得出现在 sitemap。
+[[case]]
+path = "/sitemap.xml"
+contains = [
+  "<loc>https://taophilosophy.github.io/a/action/</loc>",
+  "<loc>https://taophilosophy.github.io/summary/</loc>",
+  "<loc>https://taophilosophy.github.io/en/</loc>",
+]
+absent = [
+  "<loc>https://taophilosophy.github.io/a/abduction/</loc>",
+  "<loc>https://taophilosophy.github.io/a/abelard/</loc>",
+  "https://taophilosophy.github.io/zh/",
+]

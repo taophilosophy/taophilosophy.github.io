@@ -1,7 +1,8 @@
 name: 站点部署（Zola + sepctl site）
 
-# push / 手动派发（sync_docs=true 拉取上游，false 按当前指针重放）/
-# 定时（UTC 00:17,06:17,12:17,18:17 开 320 分钟窗口，每 5 分钟轮询子模块，有变即构建）。
+# push：直接校验并部署触发提交（不轮询上游，见 sync job 的 if 注释）。
+# 手动派发：sync_docs=true 拉取上游，false 按当前指针重放。
+# 定时：UTC 00:17,06:17,12:17,18:17 开 320 分钟窗口，每 5 分钟轮询子模块，有变即构建。
 # pull_request 不触发部署（只有 quality.yml 在 PR 上跑门禁）。
 on:
   workflow_dispatch:
@@ -22,7 +23,12 @@ jobs:
   sync:
     permissions:
       contents: write
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.sync_docs }}
+    # 仅定时档与「手动派发且 sync_docs=true」轮询上游。
+    # push 不跑 sync（2026-12-25 审计补遗）：push 的部署对象就是触发提交本身
+    # （见 build 的 ref 注释）；若 push 也顺手拉上游，构建内容会变成「main 上的新
+    # 指针」而非这次提交，Actions 记录与实际部署对不上，还让外部仓库可用性成为
+    # push 部署的单点故障。上游同步只由定时档与手动档负责，失败即红（不静默）。
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync_docs) }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     concurrency:
@@ -65,7 +71,8 @@ jobs:
   #   新指针的内容就未经校验上线。让它等 sync 结束、并把与 build 完全相同的 ref 传进去，
   #   才能保证「被校验的提交 == 被部署的提交」。
   #   代价：定时档总时长由 max(sync, quality) + build 变为 sync + quality + build，
-  #   最坏多 45 分钟（quality 的 timeout）。push 档 sync 只轮询一次，影响可忽略。
+  #   最坏多 45 分钟（quality 的 timeout）。push 档 sync 已 skipped（不轮询），
+  #   只增加一个被跳过的 job 的空开销。
   #
   # 注意：调用可复用工作流的 job 只允许 name/uses/with/secrets/strategy/needs/if/
   # concurrency/permissions/cache-mode 这几个键；`timeout-minutes` 不能写在这里，
@@ -127,12 +134,9 @@ jobs:
       # 检出语义（可追溯性优先）：
       #   * push：用触发提交 github.sha，部署的就是「这次提交」，与 Actions 记录一一对应。
       #     checkout 收到 40 位 hex 时会当作 commit 直接检出（不解析成分支）。
+      #     push 不再触发 sync，因此不存在「sync 顺手推新指针而本次部署滞后」的情况。
       #   * schedule / workflow_dispatch：sync 可能刚推进子模块指针，必须用 ref: main
       #     才能构建到最新指针。
-      # 已知代价：push 触发时若 sync 顺手提交了指针（提交信息带 [skip ci]，不会再触发
-      # 新的一轮部署），那份新指针要等下一次定时轮询（约 6 小时）才上线。改动本行前
-      # 请先评估这个滞后是否可接受；若不可接受，可改成
-      # `ref: ${{ (github.event_name == 'push' && needs.sync.outputs.changes_made != 'true') && github.sha || 'main' }}`。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ (github.event_name == 'push') && github.sha || 'main' }}
