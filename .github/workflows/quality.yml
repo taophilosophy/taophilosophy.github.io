@@ -99,3 +99,15 @@ jobs:
 
       - name: 构建器测试
         run: cargo test --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl-site
+
+      # 失败时把 reports/ 三件套（json / summary.md / junit.xml）带出 CI：
+      # 2026-12-25 部署 quality_gate 的 theme-init.js 冷启动假红只能从摘要行反推，
+      # 有了工件可直接看服务器 received/respond_errors 与 pending 现场。
+      - name: 上传浏览器报告（失败留现场）
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quality-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 7
