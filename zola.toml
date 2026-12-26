@@ -7,8 +7,11 @@ compile_sass = false
 hard_link_static = true
 # 搜索由 Pagefind 在构建后生成（中文分词）；Zola 内置 elasticlunr 无中文词干
 build_search_index = false
-# 阅读站不提供 feed；如需启用，顶层与每个 [languages.*] 都要 generate_feeds = true（0.23.6 实测）
-generate_feeds = false
+# Atom feed（specs/086 T-13）：卷分区各自产出 feed（构建器写 generate_feeds = true），
+# 全站 feed 限最新 50 条（feed_limit 对站点与分区 feed 同时生效）。
+# 顶层与每个 [languages.*] 都要 generate_feeds = true（0.23.6 实测）。
+generate_feeds = true
+feed_limit = 50
 generate_sitemap = true
 generate_robots_txt = true
 
@@ -38,7 +41,7 @@ skip_content_templating = ["**/*.md"]
 # 一次 public/ 的 toc/sidebar JSON（见 themes/zola-sep 的 purge_build_only_assets），
 # 本节配置仍是 `zola build` 直出路径的唯一抑制点；两者同时生效，改错任一仍有另一道。
 # 注意：只靠 `ignored_content` 也必须写对（带 `**/`），否则 zola build 会先泄一次。
-ignored_content = ["**/toc.*.json", "**/toc.json", "**/sidebar*.json"]
+ignored_content = ["**/toc.*.json", "**/toc.json", "**/sidebar*.json", "**/authors.json"]
 
 [markdown]
 bottom_footnotes = true
@@ -74,10 +77,12 @@ external_level = "warn"
 [languages.zh]
 title = "斯坦福哲学百科全书"
 description = "《斯坦福哲学百科全书》(SEP) 简体中文翻译项目阅读站。"
+generate_feeds = true
 
 [languages.en]
 title = "Stanford Encyclopedia of Philosophy — English Source"
 description = "English source text mirrored for the SEP-CN translation project."
+generate_feeds = true
 
 # 主题层：meta CSP 与逐卷目录（构建器直出，见 specs/079）。
 # 主题通用化后 math/pagefind 默认关闭，SEP 站必须显式开启：
@@ -143,3 +148,9 @@ key = "nav_glossary"
 url = "/shu-yu-biao/"
 langs = ["zh"]
 labels = { zh = "术语表" }
+
+[[extra.sep.site.nav]]
+key = "nav_authors"
+url = "/authors/"
+langs = ["zh"]
+labels = { zh = "作者" }

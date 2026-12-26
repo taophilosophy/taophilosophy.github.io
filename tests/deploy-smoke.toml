@@ -49,16 +49,18 @@ contains = [
   "hreflang=x-default",
 ]
 
-# sitemap：只收录可索引页面；stub 词条（noindex, follow）不得出现在 sitemap。
+# sitemap：只收录可索引页面；stub 词条（noindex, follow）与 hidden 页（SUMMARY 目录页
+# 3.2 起为原生 hidden = true，由 Zola 排除）不得出现在 sitemap；作者单页 /authors/ 收录。
 [[case]]
 path = "/sitemap.xml"
 contains = [
   "<loc>https://taophilosophy.github.io/a/action/</loc>",
-  "<loc>https://taophilosophy.github.io/summary/</loc>",
+  "<loc>https://taophilosophy.github.io/authors/</loc>",
   "<loc>https://taophilosophy.github.io/en/</loc>",
 ]
 absent = [
   "<loc>https://taophilosophy.github.io/a/abduction/</loc>",
   "<loc>https://taophilosophy.github.io/a/abelard/</loc>",
+  "<loc>https://taophilosophy.github.io/summary/</loc>",
   "https://taophilosophy.github.io/zh/",
 ]
