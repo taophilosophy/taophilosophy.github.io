@@ -67,6 +67,9 @@ anchors = "safe"
 [link_checker]
 internal_level = "error"
 external_level = "warn"
+# 前缀类链接豁免写在这里（skip_prefixes / skip_anchor_prefixes）：zola check 与
+# sepctl linkcheck 读同一份配置（单一事实源，T-08）；精确「页|链接」豁免仍放
+# tools/linkcheck-ignore.txt 并写明原因。
 
 [languages.zh]
 title = "斯坦福哲学百科全书"

@@ -87,6 +87,11 @@ jobs:
           # 阶段就拦下，不必等到 build 之后才红。
           args: --minify --check
 
+      # Zola 解析期站内链接/锚点检查（T-07）：与上一步 sepctl 的产物级 linkcheck 互补；
+      # 前缀类豁免读 zola.toml [link_checker]（与 sepctl linkcheck 同一份配置）。
+      - name: Zola 站内链接检查（zola check）
+        run: zola check --skip-external-links
+
       - name: 浏览器质量测试（首页与词条页）
         run: |
           S='cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl --features browser --'
