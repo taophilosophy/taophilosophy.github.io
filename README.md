@@ -4,12 +4,24 @@
 站点内容在 `docs/`（SEP-CN 内容仓子模块），主题在 `themes/zola-sep`（通用 Zola 主题）；
 构建设施全部由主题的 Rust 工具 `sepctl` 提供。
 
+## 工具链与版本
+
+| 项 | 值 |
+| ---- | ---- |
+| 站点引擎 | Zola **0.23.6**（`theme.toml` 的 `min_version`） |
+| 主题构建器 | Rust stable 滚动（当前 1.101.0；`themes/zola-sep/tools` 为 edition 2024／resolver 3） |
+| Windows 本地工具链 | **LLVM 原生** `x86_64-pc-windows-gnullvm` + [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)（clang 驱动 + lld）；**不使用 MSVC 工具链，不引入 GNU 工具**（gcc／binutils／MSYS2） |
+| 搜索 | Pagefind **1.6.0** extended（SHA-256 钉值校验） |
+| 内容与主题 | `docs/` 与 `themes/zola-sep` 子模块均须 `branch = main` |
+
+Windows 本地准备：`rustup set default-host x86_64-pc-windows-gnullvm` 后安装滚动 `stable`
+（含 `clippy`／`rustfmt`／`llvm-tools`），并把 llvm-mingw 的 `bin` 加入 `PATH`（钉版 `20261104`，
+SHA-256 `552191b5754c49a5a20723276a6fc56541ea1922c4c50b7b669022333fc1b40f`）。配置见
+`themes/zola-sep/tools/.cargo/config.toml` 与 SEP-CN 仓 `rules/adr/0134-LLVM原生工具链与MSVC淘汰.md`。
+
 ## 构建
 
-需要 Zola 0.23.6、Rust stable、Pagefind（extended 版）；Windows 上 Rust 工具链为 LLVM 原生
-`x86_64-pc-windows-gnullvm` + [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)（clang 驱动 + lld，
-不使用 MSVC 工具链、不引入 GNU 工具；配置见 `themes/zola-sep/tools/.cargo/config.toml` 与 SEP-CN 仓
-`rules/adr/0134-LLVM原生工具链与MSVC淘汰.md`）：
+需要 Zola 0.23.6、Rust stable、Pagefind（extended 版）：
 
 ```sh
 # 一条命令完成：GitBook 布局暂存 → zola build → Pagefind → 首图优化 → 检查
@@ -19,7 +31,18 @@ cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p
 zola serve
 ```
 
-或直接 `cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- site build --skip-pagefind`。
+或直接 `cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- site build --skip-pagefind`。
+
+本地验证（提交前）：
+
+```sh
+cargo test --locked --manifest-path themes/zola-sep/tools/Cargo.toml --workspace
+cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- site build --check
+cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- gates --leg linux --run --except browser
+```
+
+Windows 上最后一条改用 `--leg windows`。浏览器级 QA 需要本机 Chrome/Chromium
+（`sepctl browser --target local --build --fail-on serious`，见主题文档）。
 
 常见编辑只看三个地方：`zola.toml`（Zola 引擎 + 主题选项 `[extra.sep]` + 站点身份
 `[extra.sep.site]`）、`docs/`（内容子模块）、`themes/zola-sep`（主题子模块）；
@@ -32,6 +55,17 @@ zola serve
 体积预算、渲染残留扫描 → `upload-pages-artifact` → `deploy-pages`。
 推送 `main` 即部署；定时任务每 6 小时开 320 分钟窗口轮询上游子模块，有变则构建并部署。
 GitHub 仓库 Settings → Pages → Source 必须选 **GitHub Actions**。
+
+手动触发：`gh workflow run -R taophilosophy/taophilosophy.github.io deploy.yml`
+（默认 `sync_docs=true` 先拉取上游再构建；`-F sync_docs=false` 按当前指针重建）。
+`quality.yml` 在部署前跑质量前置（主题测试、站点构建与浏览器 QA、`sepctl gates`）。
+
+## 站点文档
+
+- 主题文档（安装、配置、部署、GitBook 布局、参考手册、标准基线）：
+  <https://taophilosophy.github.io/zola-sep/docs/>，源码在 `themes/zola-sep/content/docs/`。
+- 内容仓（`docs/`）：词条、目录与说明文档，源码在 SEP-CN 仓（`docs/zh/`、`docs/en/`）。
+- 本仓文档：`README.md`（本文件）、`SECURITY.md`、`zola.toml`（站点配置与身份）。
 
 ## 内容布局
 

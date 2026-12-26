@@ -30,6 +30,10 @@
   上游 `main` 即构建信任根（SECURITY-AUDIT-2026-12-09 SEC-08 已接受）；仓库设置已启用
   `sha_pinning_required`、默认工作流令牌 `read`、`allowed_actions` 白名单。
 - 站点身份配置来自本仓 `zola.toml` 的 `[extra.sep.site]`（可信）；`sepctl check-site` 校验其身份字面量与 scheme（旧 `site.toml`/`sep-site.toml` 仅作兼容读取）。
+- 工具链供应链：Windows 本地构建使用 LLVM 原生 `x86_64-pc-windows-gnullvm` + llvm-mingw
+  （钉版 `20261104`，SHA-256 校验），不使用 MSVC 工具链、不引入 GNU 工具；Rust 工具链滚动
+  stable（见 SEP-CN 仓 ADR-0134）。构建 job 在 ubuntu runner 上执行，Zola 0.23.6 与 Pagefind
+  1.6.0 extended 均按钉值安装。
 
 ## 已知非漏洞
 
