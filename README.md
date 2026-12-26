@@ -6,7 +6,10 @@
 
 ## 构建
 
-需要 Zola 0.23.6、Rust stable、Pagefind（extended 版）：
+需要 Zola 0.23.6、Rust stable、Pagefind（extended 版）；Windows 上 Rust 工具链为 LLVM 原生
+`x86_64-pc-windows-gnullvm` + [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)（clang 驱动 + lld，
+不使用 MSVC 工具链、不引入 GNU 工具；配置见 `themes/zola-sep/tools/.cargo/config.toml` 与 SEP-CN 仓
+`rules/adr/0134-LLVM原生工具链与MSVC淘汰.md`）：
 
 ```sh
 # 一条命令完成：GitBook 布局暂存 → zola build → Pagefind → 首图优化 → 检查
