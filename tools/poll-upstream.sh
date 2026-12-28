@@ -28,11 +28,11 @@ ROOT="${1:-.}"
 
 case "$WINDOW" in ''|*[!0-9]*) echo "error: WINDOW 必须是非负整数（分钟）：$WINDOW" >&2; exit 2 ;; esac
 case "$INTERVAL" in ''|*[!0-9]*) echo "error: INTERVAL 必须是正整数（秒）：$INTERVAL" >&2; exit 2 ;; esac
-if [ "$INTERVAL" -lt 1 ] || [ "$INTERVAL" -gt 3600 ]; then
+if [[ "$INTERVAL" -lt 1 || "$INTERVAL" -gt 3600 ]]; then
   echo "error: INTERVAL 必须在 1–3600 秒之间：$INTERVAL" >&2
   exit 2
 fi
-if [ "$WINDOW" -gt 720 ]; then
+if [[ "$WINDOW" -gt 720 ]]; then
   echo "error: WINDOW 不得超过 720 分钟（12 小时）：$WINDOW" >&2
   exit 2
 fi
@@ -51,7 +51,7 @@ remote_head() {
         return 1
     fi
     out=$(printf '%s\n' "$out" | cut -f1 | head -n1)
-    if [ -z "$out" ]; then
+    if [[ -z "$out" ]]; then
         return 1
     fi
     printf '%s\n' "$out"
@@ -79,7 +79,7 @@ pin_to_main() {
     fi
     # 本地 main 是否含 origin/main 没有的提交（真领先）？
     git -C "$path" merge-base --is-ancestor main origin/main 2>/dev/null || mb=$?
-    if [ "$mb" -eq 1 ]; then
+    if [[ "$mb" -eq 1 ]]; then
         echo "警告：$path 的本地 main 有未推送提交，保持现状不快进" >&2
         if ! git -C "$path" checkout --quiet main; then
             echo "error: $path 切回本地 main 失败" >&2
@@ -87,7 +87,7 @@ pin_to_main() {
         fi
         return 0
     fi
-    if [ "$mb" -ne 0 ]; then
+    if [[ "$mb" -ne 0 ]]; then
         echo "error: $path 无法判定本地 main 与 origin/main 的祖先关系（merge-base 退出码 $mb）" >&2
         return 1
     fi
@@ -116,7 +116,7 @@ while :; do
         cur_docs=$(git rev-parse "HEAD:docs" 2>/dev/null || true)
         cur_theme=$(git rev-parse "HEAD:themes/zola-sep" 2>/dev/null || true)
 
-        if [ "$up_docs" != "$cur_docs" ] || [ "$up_theme" != "$cur_theme" ]; then
+        if [[ "$up_docs" != "$cur_docs" || "$up_theme" != "$cur_theme" ]]; then
             echo "上游指针变化：docs ${cur_docs:0:7} -> ${up_docs:0:7}；themes ${cur_theme:0:7} -> ${up_theme:0:7}"
             if ! git submodule update --init --remote docs themes/zola-sep >&2; then
                 echo "error: submodule update 失败（下一拍重试）" >&2
@@ -131,8 +131,8 @@ while :; do
         fi
     fi
 
-    if [ "$(date +%s)" -ge "$deadline" ]; then
-        if [ "$probe_ok" -eq 1 ]; then
+    if [[ "$(date +%s)" -ge "$deadline" ]]; then
+        if [[ "$probe_ok" -eq 1 ]]; then
             echo "changed=false"
             exit 0
         fi
