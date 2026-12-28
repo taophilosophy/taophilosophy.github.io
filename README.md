@@ -37,8 +37,8 @@ zola serve
 
 ```sh
 cargo test --locked --manifest-path themes/zola-sep/tools/Cargo.toml --workspace
-cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- site build --check
-cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- gates --leg linux --run --except browser
+cargo run --locked --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- site build --minify --check
+(cd themes/zola-sep && cargo run --locked --manifest-path tools/Cargo.toml -p sepctl -- gates --leg linux --run --except browser)
 ```
 
 Windows 上最后一条改用 `--leg windows`。浏览器级 QA 需要本机 Chrome/Chromium
