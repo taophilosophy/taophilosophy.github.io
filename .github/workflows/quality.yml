@@ -103,6 +103,11 @@ jobs:
           # 现在 deploy.yml 也复用本文件，所以坏链与新加的 smoke 断言会在「质量前置」
           # 阶段就拦下，不必等到 build 之后才红。
           args: --minify --check
+          # 2026-12-30 审计 S-07／CodeQL #268/#271/#272：本工作流被 deploy.yml 以
+          # workflow_call 调用时会把 `inputs.ref` 传给 checkout，检出对象可能是任意 SHA；
+          # 共享缓存条目（shared-key: site-build）若被此类运行写入，后续 main 运行会读到
+          # 被污染的 target/。故缓存只在受信的 main push 上启用，其余路径整步跳过。
+          cache-enabled: ${{ github.event_name == 'push' }}
 
       # 2026-12-30 审计 S-01：体积预算与 deploy 的 build 用同一命令、同一预算文件，
       # 避免 quality 绿而 deploy 在 site-metrics 才红的分裂门禁。
