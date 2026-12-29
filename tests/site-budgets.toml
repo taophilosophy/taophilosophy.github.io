@@ -14,7 +14,9 @@ css_gzip_kb = 90.0
 # 主题 JS 自托管（MathJax SVG 可访问名增量标记 + 侧栏滚动 rAF 批处理）增加约 9 KB 源码 /
 # ~0.9 KB gzip；2026-12-23 滚动贴顶改 IntersectionObserver、大纲位置缓存与脚注延迟初始化
 # 再 +1.4 KB 源码 / ~1.4 KB gzip（实测 32.1 KB），上限 32 → 34 KB，留约 1.9 KB 余量。
-js_gzip_kb = 34.0
+# 2026-12-30 审计 S-03：MathJax \eqref 链接命名与侧栏 a11y 修复使 JS gzip 增至约 34.2 KiB；
+# 主题自身预算 40 KB 通过，站点侧由 34 → 35 留余量（后续优化再收紧）。
+js_gzip_kb = 35.0
 mathjax_gzip_kb = 700.0
 mathjax_fonts_gzip_kb = 3600.0
 sre_worker_gzip_kb = 220.0
