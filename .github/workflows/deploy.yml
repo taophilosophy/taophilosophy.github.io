@@ -219,7 +219,7 @@ jobs:
       # RFC 9116 安全联系入口（2026-12-30 审计 S-08；此前两站 /.well-known/security.txt 均 404）。
       # 为什么不放 static/：本仓 `static/` 被 .gitignore 忽略（由内容仓 docs/ 提供），
       # 而 docs/ 是 SEP-CN 只读子模块、不得改动；故在构建产物里直接生成，随 Pages 上线。
-      - name: 生成 /.well-known/security.txt（RFC 9116）
+      - name: 生成 security.txt（RFC 9116；两处落盘）
         run: |
           set -euo pipefail
           mkdir -p public/.well-known
@@ -228,10 +228,14 @@ jobs:
           Contact: https://github.com/taophilosophy/thorndike-history-of-magic/security/advisories/new
           Expires: 2027-12-31T00:00:00.000Z
           Preferred-Languages: zh, en
-          Canonical: https://taophilosophy.github.io/.well-known/security.txt
+          Canonical: https://taophilosophy.github.io/security.txt
           Policy: https://github.com/taophilosophy/thorndike-history-of-magic/blob/main/SECURITY.md
           EOF
+          # GitHub Pages 不发布以点开头的目录（2026-12-30 实测 /.well-known/ 404，
+          # 同产物 build-info.json 正常），故同时在根落一份，Canonical 指向可达的那个。
+          cp public/.well-known/security.txt public/security.txt
           test -s public/.well-known/security.txt
+          test -s public/security.txt
 
       # 渲染残留扫描：用 docs 子模块当前指针自带的 sep-core（`--locked` 锁同一
       # Cargo.lock），对已构建的 public/ 做只读谓词扫描。
