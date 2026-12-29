@@ -59,6 +59,23 @@ jobs:
       group: quality-${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
     steps:
+      # 2026-12-30 审计 S-07：inputs.ref 只接受空（独立触发）或 40 位小写提交 SHA，
+      # 杜绝任意 ref 检出 + 后续缓存步骤的 cache-poisoning 路径（CodeQL #268/#270/#271）。
+      - name: 校验 ref 输入（空或 40 位小写 SHA）
+        shell: bash
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          ref="${INPUT_REF}"
+          if [ -z "${ref}" ]; then
+            exit 0
+          fi
+          if ! printf '%s' "${ref}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "error: inputs.ref 仅允许空或 40 位小写提交 SHA（收到 '${ref}'）" >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # 只在调用方显式给了 ref 时才覆盖检出目标；否则留空。
@@ -86,6 +103,16 @@ jobs:
           # 现在 deploy.yml 也复用本文件，所以坏链与新加的 smoke 断言会在「质量前置」
           # 阶段就拦下，不必等到 build 之后才红。
           args: --minify --check
+
+      # 2026-12-30 审计 S-01：体积预算与 deploy 的 build 用同一命令、同一预算文件，
+      # 避免 quality 绿而 deploy 在 site-metrics 才红的分裂门禁。
+      - name: 站点体积预算（与部署同口径）
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --locked --release --manifest-path themes/zola-sep/tools/Cargo.toml -p sepctl -- \
+            site-metrics --public public --theme themes/zola-sep --budgets tests/site-budgets.toml \
+            --out reports/metrics.json
 
       # Zola 解析期站内链接/锚点检查（T-07）：与上一步 sepctl 的产物级 linkcheck 互补；
       # 前缀类豁免读 zola.toml [link_checker]（与 sepctl linkcheck 同一份配置）。

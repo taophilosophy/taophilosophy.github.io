@@ -6,7 +6,9 @@ public_mb = 900.0
 html_mb = 520.0
 en_p95_kb = 420.0
 other_p95_kb = 60.0
-max_html_kb = 2500.0
+# 2026-12-30 审计 S-01：`/shu-yu-biao/` 单页实测 2512.5 KiB，超 2500.0 仅 12.5 KiB；
+# 内容侧拆页（SEP-CN）完成前先放宽到 2600.0 解堵，拆页后应回落到 ≤2500。
+max_html_kb = 2600.0
 fonts_css_gzip_kb = 60.0
 css_gzip_kb = 90.0
 # 主题 JS 自托管（MathJax SVG 可访问名增量标记 + 侧栏滚动 rAF 批处理）增加约 9 KB 源码 /

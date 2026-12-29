@@ -36,6 +36,8 @@ jobs:
       cancel-in-progress: true
     outputs:
       changes_made: ${{ steps.check.outputs.changes_made }}
+      # 2026-12-30 审计 S-02：把同步后的确切提交传给 quality_gate/build，避免二次解析 'main'。
+      head_sha: ${{ steps.check.outputs.head_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -50,6 +52,7 @@ jobs:
         run: |
           if git diff --quiet docs themes/zola-sep; then
             echo "changes_made=false" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
@@ -58,6 +61,7 @@ jobs:
           git commit -m "sync docs+themes [skip ci]"
           git push || (git pull --rebase origin main && git push)
           echo "changes_made=true" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   # 质量前置：直接复用 quality.yml（同一个文件既是独立门禁，也是本工作流的可调用入口），
   # 因此校验逻辑只有一份，不会与 quality.yml 漂移。
@@ -105,8 +109,8 @@ jobs:
       contents: read
     uses: ./.github/workflows/quality.yml
     with:
-      # 与 build 的 checkout `ref` 保持同一表达式：push 用触发提交，其余用 main。
-      ref: ${{ (github.event_name == 'push') && github.sha || 'main' }}
+      # 与 build 的 checkout `ref` 使用同一个固定 SHA（sync 输出；push/skip 回退 github.sha）。
+      ref: ${{ needs.sync.outputs.head_sha || github.sha }}
 
   build:
     needs: [sync, quality_gate]
@@ -135,11 +139,11 @@ jobs:
       #   * push：用触发提交 github.sha，部署的就是「这次提交」，与 Actions 记录一一对应。
       #     checkout 收到 40 位 hex 时会当作 commit 直接检出（不解析成分支）。
       #     push 不再触发 sync，因此不存在「sync 顺手推新指针而本次部署滞后」的情况。
-      #   * schedule / workflow_dispatch：sync 可能刚推进子模块指针，必须用 ref: main
-      #     才能构建到最新指针。
+      #   * schedule / workflow_dispatch：用 sync 输出的 head_sha（它刚推送的确切提交），
+      #     不再用可再被推进的 ref: main（2026-12-30 审计 S-02）。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ (github.event_name == 'push') && github.sha || 'main' }}
+          ref: ${{ needs.sync.outputs.head_sha || github.sha }}
           fetch-depth: 0
           submodules: true
           persist-credentials: false
