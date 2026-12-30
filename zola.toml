@@ -2,14 +2,14 @@ base_url = "https://taophilosophy.github.io/"
 default_language = "zh"
 theme = "zola-sep"
 
-# 主题与站点都用原生 CSS，没有 sass/ 源文件；Zola 仍会编译主题目录下的 Sass（0.23.6）
+# 主题与站点都用原生 CSS，没有 sass/ 源文件（Zola 对主题 sass/ 无条件编译、站点 sass/ 由本开关控制）
 compile_sass = false
 hard_link_static = true
-# 搜索由 Pagefind 在构建后生成（中文分词）；Zola 内置 elasticlunr 无中文词干
+# 搜索由 Pagefind 在构建后生成（中文分词）；Zola 默认构建未启用 indexing-zh 编译特性，中文索引不可用
 build_search_index = false
 # Atom feed（specs/086 T-13）：卷分区各自产出 feed（构建器写 generate_feeds = true），
-# 全站 feed 限最新 50 条（feed_limit 对站点与分区 feed 同时生效）。
-# 顶层与每个 [languages.*] 都要 generate_feeds = true（0.23.6 实测）。
+# 全站 feed 限最新 50 条（feed_limit 对站点、语言与分区 feed 同时生效）。
+# Zola 0.23.6 语义：顶层 generate_feeds 只并入默认语言；非默认语言必须在各自 [languages.*] 写 true。
 generate_feeds = true
 feed_limit = 50
 generate_sitemap = true
@@ -41,7 +41,12 @@ skip_content_templating = ["**/*.md"]
 # 一次 public/ 的 toc/sidebar JSON（见 themes/zola-sep 的 purge_build_only_assets），
 # 本节配置仍是 `zola build` 直出路径的唯一抑制点；两者同时生效，改错任一仍有另一道。
 # 注意：只靠 `ignored_content` 也必须写对（带 `**/`），否则 zola build 会先泄一次。
+# `static/` 目录同样含构建器生成的 toc/sidebar JSON（gitignored，不是入库源文件），
+# 裸 `zola build` 不经 sepctl 清理时会把它们当静态文件复制到 public/——故必须同时配
+# `ignored_static`（Zola 的 `ignored_content` 不作用于 static/；`ignored_static` 匹配相对
+# static/ 的路径，`**/` 同时覆盖根层与嵌套层）。
 ignored_content = ["**/toc.*.json", "**/toc.json", "**/sidebar*.json", "**/authors.json"]
+ignored_static = ["**/toc.*.json", "**/toc.json", "**/sidebar*.json", "**/authors.json"]
 
 [markdown]
 bottom_footnotes = true
@@ -62,6 +67,10 @@ dark_theme = "github-dark"
 # 未知语言代码直接让构建失败：静默渲染成无高亮灰块在 4000+ 页阅读站里极难发现
 # （与主题演示站同口径；见 specs/086 R-01／T-01）。
 error_on_missing_language = true
+# 把 data-lang / data-name 挂在 <pre> 上（默认在 <code>）：主题的代码块语言标签与
+# 文件名条读 pre 的这两个属性（与主题 zola.toml 同口径；缺失时 7 处 data-lang 会挂在
+# <code> 上导致主题 pre[data-lang] 标签选择器全部失效）。
+data_attr_position = "pre"
 
 [slugify]
 paths = "safe"

@@ -216,23 +216,29 @@ jobs:
             echo "事件：\`$GITHUB_EVENT_NAME\`；线上对应 \`/build-info.json\`。"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # RFC 9116 安全联系入口（2026-12-30 审计 S-08；此前两站 /.well-known/security.txt 均 404）。
-      # 为什么不放 static/：本仓 `static/` 被 .gitignore 忽略（由内容仓 docs/ 提供），
-      # 而 docs/ 是 SEP-CN 只读子模块、不得改动；故在构建产物里直接生成，随 Pages 上线。
-      - name: 生成 security.txt（RFC 9116；两处落盘）
+      # RFC 9116 安全联系入口。
+      # 根因订正（2026-12-30）：`/.well-known/security.txt` 此前 404 不是 GitHub Pages
+      # “不发布点目录”——Zola 会完整复制 static/.well-known，Pages CDN 也正常提供
+      # `/.well-known/`；真正原因是 `actions/upload-pages-artifact@v5` 默认
+      # `include-hidden-files: false`，tar 打包时加 `--exclude=.[^/]*` 把点目录整枝剔除。
+      # 故上传步骤显式开启 include-hidden-files 并加“点文件白名单断言”兜底。
+      # 内容归属：站点/部署壳是 taophilosophy.github.io 仓，Contact/Policy 指本仓而非书籍仓。
+      - name: 生成 security.txt（RFC 9116；标准 .well-known + 根路径兼容副本）
         run: |
           set -euo pipefail
           mkdir -p public/.well-known
-          cat > public/.well-known/security.txt <<'EOF'
-          # 站点安全报告入口（RFC 9116）。安全策略正文见书籍仓 SECURITY.md。
-          Contact: https://github.com/taophilosophy/thorndike-history-of-magic/security/advisories/new
-          Expires: 2027-12-31T00:00:00.000Z
+          expires="$(date -u -d '+180 days' '+%Y-%m-%dT%H:%M:%SZ')"
+          cat > public/.well-known/security.txt <<EOF
+          # 站点安全报告入口（RFC 9116）。安全策略正文见本构建壳仓 SECURITY.md。
+          Contact: https://github.com/taophilosophy/taophilosophy.github.io/security/advisories/new
+          Expires: ${expires}
           Preferred-Languages: zh, en
+          Canonical: https://taophilosophy.github.io/.well-known/security.txt
           Canonical: https://taophilosophy.github.io/security.txt
-          Policy: https://github.com/taophilosophy/thorndike-history-of-magic/blob/main/SECURITY.md
+          Policy: https://github.com/taophilosophy/taophilosophy.github.io/blob/main/SECURITY.md
           EOF
-          # GitHub Pages 不发布以点开头的目录（2026-12-30 实测 /.well-known/ 404，
-          # 同产物 build-info.json 正常），故同时在根落一份，Canonical 指向可达的那个。
+          # RFC 9116 §3：标准位置是 /.well-known/security.txt；§2.5.2 允许并列多个
+          # Canonical 字段，同时保留根路径 /security.txt 作为旧引用兼容副本。
           cp public/.well-known/security.txt public/security.txt
           test -s public/.well-known/security.txt
           test -s public/security.txt
@@ -257,13 +263,34 @@ jobs:
         run: |
           cargo run --locked -q -p sep-core -- check render-artifacts --dir "$GITHUB_WORKSPACE/public/en"
 
+      - name: 点文件白名单断言（只允许 .well-known/security.txt）
+        run: |
+          set -euo pipefail
+          dot_entries="$(cd public && find . -mindepth 1 -name '.*' -print | LC_ALL=C sort)"
+          if [ "$dot_entries" != "./.well-known" ]; then
+            echo "::error::public/ 出现未登记的隐藏文件/目录（include-hidden-files 边界被突破）："
+            printf '%s\n' "$dot_entries"
+            exit 1
+          fi
+          wk_entries="$(cd public && find ./.well-known -mindepth 1 -print | LC_ALL=C sort)"
+          if [ "$wk_entries" != "./.well-known/security.txt" ]; then
+            echo "::error::public/.well-known/ 内容超出白名单："
+            printf '%s\n' "$wk_entries"
+            exit 1
+          fi
+          test -s public/.well-known/security.txt
+          echo "点文件白名单通过：仅 .well-known/security.txt"
+
       - name: 上传 Pages 产物
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: public
+          # 默认 false 会把 .well-known 整枝从 tar 剔除（此前 404 根因）；已由上方白名单
+          # 断言保证 public/ 只含 .well-known/security.txt 这一个点路径后才开启。
+          include-hidden-files: true
 
   deploy:
-    needs: build
+    needs: [sync, quality_gate, build]
     if: ${{ always() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -272,6 +299,8 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      EXPECTED_SHA: ${{ needs.sync.outputs.head_sha || github.sha }}
     concurrency:
       group: pages-2
       cancel-in-progress: false
@@ -279,3 +308,43 @@ jobs:
       - name: 部署到 GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+
+      - name: 线上验证（security.txt、build-info、首页与真实词条页）
+        run: |
+          set -euo pipefail
+          base="https://taophilosophy.github.io"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          fetch() {
+            local url="$1" out="$2" i=1
+            while [ "$i" -le 12 ]; do
+              if curl -fsS --max-time 20 "${url}?__probe=$(date +%s)-${i}" -o "$out"; then
+                return 0
+              fi
+              sleep 10
+              i=$((i + 1))
+            done
+            echo "::error::线上探测失败（重试 12 次）：$url" >&2
+            return 1
+          }
+          fetch "$base/.well-known/security.txt" "$tmp/wk.txt"
+          grep -q '^Contact: https://github.com/taophilosophy/taophilosophy.github.io/security/advisories/new$' "$tmp/wk.txt"
+          grep -q '^Policy: https://github.com/taophilosophy/taophilosophy.github.io/blob/main/SECURITY.md$' "$tmp/wk.txt"
+          grep -q '^Canonical: https://taophilosophy.github.io/.well-known/security.txt$' "$tmp/wk.txt"
+          grep -q '^Canonical: https://taophilosophy.github.io/security.txt$' "$tmp/wk.txt"
+          grep -Eq '^Expires: [0-9]{4}-[0-9]{2}-[0-9]{2}T' "$tmp/wk.txt"
+          if grep -q 'thorndike' "$tmp/wk.txt"; then
+            echo "::error::security.txt 仍含错误归属（thorndike）" >&2
+            exit 1
+          fi
+          fetch "$base/security.txt" "$tmp/root.txt"
+          grep -q '^Contact: https://github.com/taophilosophy/taophilosophy.github.io/security/advisories/new$' "$tmp/root.txt"
+          fetch "$base/build-info.json" "$tmp/build-info.json"
+          jq -e --arg sha "$EXPECTED_SHA" \
+            '.sha == $sha and (.docs | test("^[0-9a-f]{40}$")) and (.theme | test("^[0-9a-f]{40}$"))' \
+            "$tmp/build-info.json" >/dev/null
+          fetch "$base/" "$tmp/home.html"
+          grep -q '斯坦福哲学百科全书' "$tmp/home.html"
+          fetch "$base/a/action/" "$tmp/entry.html"
+          grep -q '行动 Action' "$tmp/entry.html"
+          echo "线上验证通过：/.well-known/security.txt、/security.txt、build-info.json=$EXPECTED_SHA、首页与 /a/action/"

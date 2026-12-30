@@ -52,13 +52,28 @@ Windows 上最后一条改用 `--leg windows`。浏览器级 QA 需要本机 Chr
 
 `.github/workflows/deploy.yml` 只有一个构建来源：检出子模块 → 主题复合 action
 `site-build`（装 Zola/Rust/Pagefind 并 `sepctl site build --minify --check`）→
-体积预算、渲染残留扫描 → `upload-pages-artifact` → `deploy-pages`。
-推送 `main` 即部署；定时任务每 6 小时开 320 分钟窗口轮询上游子模块，有变则构建并部署。
-GitHub 仓库 Settings → Pages → Source 必须选 **GitHub Actions**。
+体积预算、渲染残留扫描 → 生成 `security.txt`（`.well-known/` + 根路径兼容副本）→
+点文件白名单断言 → `upload-pages-artifact`（显式 `include-hidden-files: true`）→
+`deploy-pages` → 线上探针验证（`/.well-known/security.txt`、`/security.txt`、
+`build-info.json`、首页与真实词条页 `/a/action/`）。
+推送 `main` 即部署；定时任务每 6 小时开 320 分钟窗口轮询上游子模块，有变则立即进入质量前置、
+构建并部署（单次部署完成后由下一个定时窗口继续轮询）。GitHub 仓库 Settings → Pages →
+Source 必须选 **GitHub Actions**。
 
 手动触发：`gh workflow run -R taophilosophy/taophilosophy.github.io deploy.yml`
 （默认 `sync_docs=true` 先拉取上游再构建；`-F sync_docs=false` 按当前指针重建）。
-`quality.yml` 在部署前跑质量前置（主题测试、站点构建与浏览器 QA、`sepctl gates`）。
+`quality.yml` 在部署前跑质量前置（站点构建与 smoke、体积预算、`zola check`、浏览器 QA、
+构建器测试）；`push main` 由 `deploy.yml` 的 `quality_gate` 统一调用执行，不再与独立
+`quality` 运行重复；PR 与非 main 分支仍由 `quality.yml` 直接触发。
+
+### 安全联系入口（RFC 9116）
+
+生产站由部署链在产物根生成 `/.well-known/security.txt`（标准位置）与 `/security.txt`
+（兼容副本，两个 `Canonical` 并列）。`Contact`/`Policy` 指向本构建壳仓
+`taophilosophy/taophilosophy.github.io`；`Expires` 每次构建按当前时间 +180 天动态生成。
+`upload-pages-artifact` 默认 `include-hidden-files: false` 会把 `.well-known/` 整枝剔除；
+本仓显式开启该选项，并在上传前用白名单断言保证 `public/` 只含 `.well-known/security.txt`
+这一个点路径，防止误发布 `.env` 等隐藏文件。
 
 ## 站点文档
 

@@ -26,6 +26,14 @@
 - 构建器输入边界：`guarded_output`／`safe_output_dir` 拒绝对路径、`..`、反斜杠与控制字符；
   `walk_dir`／`copy_dir` 拒符号链接；front matter 字段经 `toml_string` 转义。
 - 构建 job 的 checkout 不持久化凭据（`persist-credentials: false`）；`sync` job 因需 `git push` 保留（必要）。
+- `security.txt`（RFC 9116）由部署链在产物根生成：`/.well-known/security.txt` 为标准位置，
+  `/security.txt` 为兼容副本（两处 `Canonical` 并列，`Expires` 按构建日 +180 天动态滚动，
+  `Contact`/`Policy` 指本构建壳仓自身而非其他仓库）。`upload-pages-artifact` 显式开启
+  `include-hidden-files: true` 之前有“点文件白名单断言”步骤，仅允许
+  `public/.well-known/security.txt` 一个点路径，任何其他隐藏文件（`.env` 等）都会使构建失败。
+  根因订正：此前 `/.well-known/security.txt` 404 并非 GitHub Pages 不发布点目录（Pages 正常
+  提供，Zola 也正常复制），而是 `upload-pages-artifact@v5` 默认 `include-hidden-files: false`
+  在 tar 打包阶段以 `--exclude=.[^/]*` 整枝剔除；旧文档中“Pages 不发布点目录”的表述已作废。
 - 信任模型：`docs/`、`themes/zola-sep/` 的 `main` 上游提交经壳仓 sync 自动部署（ADR-0064）——
   上游 `main` 即构建信任根（SECURITY-AUDIT-2026-12-09 SEC-08 已接受）；仓库设置已启用
   `sha_pinning_required`、默认工作流令牌 `read`、`allowed_actions` 白名单。
@@ -39,11 +47,11 @@
 
 - GitHub Pages 不提供自定义响应头（无 `X-Frame-Options`／`Referer-Policy`／CSP 响应头；
   HSTS 由 Pages 提供）——2026-12-09 审计 SEC-07，已接受。
-- SEC-08 已部分收口：G29 渲染残留扫描改为在固定提交的 `sep-core`
-  （`ed748533a`，2026-12-21）上运行（`git checkout` 后 `cargo run --locked`），
-  不再编译执行自动更新的 `docs` main 代码；构建 job 仍以 `themes/zola-sep/tools` 的
+- SEC-08 已部分收口：G29 渲染残留扫描现跟随 `docs/` 子模块当前指针，以 `cargo run --locked`
+  运行（此前钉提交 `ed748533a` 的写法在 2026-12-23 上游历史改写后对象消失，已撤回并记录于
+  `deploy.yml` 注释），不再单独 checkout 历史提交；构建 job 以 `themes/zola-sep/tools` 的
   `sepctl`（主题子模块 main）做产物后处理与门禁，属同一信任模型残余（分支保护按用户
-  裁定跳过，故按「上游 main 即信任根」记录）。
+  裁定仅保留 deletion + non_fast_forward，故按“上游 main 即信任根”记录）。
 
 ## CodeQL 告警处置（2026-12-21）
 

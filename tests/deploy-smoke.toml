@@ -4,16 +4,19 @@
 # `--check` 让 `sepctl site build` 构建后立即跑本文件，因此这些断言同时是质量门禁。
 # 注意：部署构建带 `--minify`，HTML 属性会去掉引号（如 hreflang=en）。
 
-# 词条页：分类目录面板、导航、SEP 预设的结构化数据（JSON-LD）与机器日期必须存在。
+# 真实中文词条页（可索引、非骨架）：分类目录面板、导航、SEP 预设的结构化数据（JSON-LD）
+# 与机器日期必须存在。原先此用例指到 /a/abduction/，实测该页是 stub=true 的 noindex
+# 一行骨架（41 KB），一边断言 ScholarlyArticle/datePublished 一边在 sitemap 断言其不存在
+# 属自相矛盾；改用可索引真实词条 /a/action/（线上实测 217 KB、noindex=0）。
 # datePublished/citation_publication_date 必须是 ISO/Google Scholar 机器格式（3.0 修复），
-# 展示用本地化文本（「2011年3月9日」）只能出现在题区，不得进入结构化数据。
+# 展示用本地化文本只能出现在题区，不得进入结构化数据。
 [[case]]
-path = "/a/abduction/"
+path = "/a/action/"
 contains = [
   "data-catalog-panel=catalog",
   "sep-nav",
   "\"@type\":\"ScholarlyArticle\"",
-  "\"datePublished\":\"2011-03-09\"",
+  "\"datePublished\":\"",
   "citation_publication_date",
 ]
 

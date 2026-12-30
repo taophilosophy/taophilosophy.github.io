@@ -14,6 +14,10 @@ name: quality
 # 即质量不合格的提交能上线，根因就是两条链完全独立。
 on:
   push:
+    # main 的 push 由 deploy.yml 的 quality_gate（workflow_call）统一校验一次；
+    # 这里不再对 main 重复触发整条质量流水线（此前 push main 会跑两遍全量构建）。
+    branches-ignore:
+      - main
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -105,9 +109,10 @@ jobs:
           args: --minify --check
           # 2026-12-30 审计 S-07／CodeQL #268/#271/#272：本工作流被 deploy.yml 以
           # workflow_call 调用时会把 `inputs.ref` 传给 checkout，检出对象可能是任意 SHA；
-          # 共享缓存条目（shared-key: site-build）若被此类运行写入，后续 main 运行会读到
-          # 被污染的 target/。故缓存只在受信的 main push 上启用，其余路径整步跳过。
-          cache-enabled: ${{ github.event_name == 'push' }}
+          # 仅在受信的 main push（调用方 deploy.yml 的 push 档，或独立触发的非 main 分支
+          # 不再进入本表达式）上启用共享 Rust 缓存；schedule / workflow_dispatch / PR
+          # 等可能检出非受信 SHA 的路径整步跳过缓存。
+          cache-enabled: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       # 2026-12-30 审计 S-01：体积预算与 deploy 的 build 用同一命令、同一预算文件，
       # 避免 quality 绿而 deploy 在 site-metrics 才红的分裂门禁。
@@ -131,7 +136,7 @@ jobs:
           ALLOW='themes/zola-sep/tests/browser/allowlist.toml'
           $S browser --target local --build --fail-on serious --only / \
             --axe "$AXE" --allowlist "$ALLOW" --out reports/browser-home.json
-          $S browser --target local --build --fail-on serious --only /a/abduction/ \
+          $S browser --target local --build --fail-on serious --only /a/action/ \
             --axe "$AXE" --allowlist "$ALLOW" --out reports/browser-entry.json
 
       - name: 构建器测试

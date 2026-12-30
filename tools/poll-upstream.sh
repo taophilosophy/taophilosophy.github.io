@@ -15,10 +15,12 @@
 # 判定：先 `git ls-remote` 比上游头（廉价），只有真的不同才 `submodule update`；
 # 更新后仍以 `git diff --quiet` 为准，避免竞态下的假阳性。
 #
-# 子模块一律留在 `main` 分支（2026-12-09 用户要求，避免游离 HEAD）：
-# `submodule update --remote` 默认让子模块进 detached HEAD，所以更新后逐个 checkout main
-# 并快进到 origin/main。子模块本地分支若领先远端（有未推送提交）则不硬动，只告警——
-# 免得把并行会话的在途工作切走。
+# 有变即输出 `changed=true` 并退出，让外层 workflow 立即进入质量前置与构建部署
+# （窗口只负责“等第一次变化”；一次部署完成后由下一个 6 小时 cron 再开新窗口）。
+# 子模块定位到上游 main 的确切提交并尽量停在本地 `main` 分支（2026-12-09 用户要求，
+# 避免游离 HEAD）：全新克隆无本地 `main` 时从 `origin/main` 建本地 `main`；本地 `main`
+# 含未推送/已分叉提交时**不**切回旧 `main`（否则 gitlink 会退回旧指针、`git diff --quiet`
+# 误判无变化而漏同步），改为 detached 固定在 `origin/main` 并显式告警。
 
 set -uo pipefail
 
@@ -57,46 +59,65 @@ remote_head() {
     printf '%s\n' "$out"
 }
 
-# 子模块更新后回到 main 并快进到 origin/main；本地 main 有未推送提交则只告警、不快进。
-# fetch/checkout/merge 失败一律返回非零（旧实现用 `|| true` 静默吞掉，会留下 detached
-# HEAD 或旧指针却被当成成功）。
-#
-# 注意：`submodule update --remote` 会把子模块检出到目标提交（detached），此时本地
-# `main` 分支的跟踪信息可能尚未更新，直接比 `origin/main..main` 会误报“领先”。
-# 所以先 fetch origin，再用 `merge-base --is-ancestor` 判本地 main 是否真含远端没有的提交。
-pin_to_main() {
+# 子模块更新后定位到上游 main 的确切提交，并尽量让工作区停在本地 main 分支：
+#   * 本地无 main（全新 CI 子模块克隆）：从 origin/main 建本地 main 并设上游跟踪；
+#   * 本地 main 可快进到 origin/main：checkout main + merge --ff-only；
+#   * 本地 main 含未推送/已分叉提交（如上游 force-push 重写历史）：绝不 checkout 旧 main
+#     （那会把 gitlink 退回旧指针，git diff --quiet 误判无变化而空转到窗口超时），
+#     改为 detached 固定在 origin/main 并显式告警；
+# 最后硬断言 HEAD == origin/main 的确切 SHA（expected 为 ls-remote 探测值，若上游在探测与
+# fetch 之间又推进则以更新的 origin/main 为准并提示）。
+# fetch/checkout 失败一律返回非零（旧实现用 `|| true` 静默吞掉，会留下旧指针却被当成成功）。
+pin_to_upstream() {
     local path="$1"
-    local mb=0
-    git -C "$path" rev-parse --git-dir >/dev/null 2>&1 || return 0
-    git -C "$path" show-ref --verify --quiet refs/heads/main || return 0
+    local expected="${2:-}"
+    local up mb=0 head
+    git -C "$path" rev-parse --git-dir >/dev/null 2>&1 || {
+        echo "error: $path 不是 git 仓库" >&2
+        return 1
+    }
     if ! git -C "$path" fetch --quiet origin main; then
         echo "error: $path 子模块 fetch origin main 失败" >&2
         return 1
     fi
-    if ! git -C "$path" show-ref --verify --quiet refs/remotes/origin/main; then
+    if ! up=$(git -C "$path" rev-parse --verify origin/main 2>/dev/null); then
         echo "error: $path 子模块缺少 origin/main 引用" >&2
         return 1
     fi
-    # 本地 main 是否含 origin/main 没有的提交（真领先）？
-    git -C "$path" merge-base --is-ancestor main origin/main 2>/dev/null || mb=$?
-    if [[ "$mb" -eq 1 ]]; then
-        echo "警告：$path 的本地 main 有未推送提交，保持现状不快进" >&2
-        if ! git -C "$path" checkout --quiet main; then
-            echo "error: $path 切回本地 main 失败" >&2
+    if [[ -n "$expected" && "$up" != "$expected" ]]; then
+        echo "提示：$path origin/main=$up 与 ls-remote 探测值 $expected 不同（上游刚推进，按最新 origin/main 继续）"
+    fi
+    if git -C "$path" show-ref --verify --quiet refs/heads/main; then
+        git -C "$path" merge-base --is-ancestor main origin/main 2>/dev/null || mb=$?
+        if [[ "$mb" -eq 0 ]]; then
+            if ! git -C "$path" checkout --quiet main; then
+                echo "error: $path 切回 main 失败" >&2
+                return 1
+            fi
+            if ! git -C "$path" merge --ff-only --quiet origin/main; then
+                echo "error: $path 无法快进到 origin/main" >&2
+                return 1
+            fi
+        elif [[ "$mb" -eq 1 ]]; then
+            echo "警告：$path 的本地 main 含未推送/已分叉提交，保留本地分支不动，工作区固定到 origin/main（此分叉场景为游离 HEAD）" >&2
+            if ! git -C "$path" checkout --quiet --detach origin/main; then
+                echo "error: $path 无法检出 origin/main" >&2
+                return 1
+            fi
+        else
+            echo "error: $path 无法判定本地 main 与 origin/main 的祖先关系（merge-base 退出码 $mb）" >&2
             return 1
         fi
-        return 0
+    else
+        if ! git -C "$path" checkout --quiet -B main origin/main; then
+            echo "error: $path 无法从 origin/main 建本地 main" >&2
+            return 1
+        fi
+        git -C "$path" branch --quiet --set-upstream-to=origin/main main 2>/dev/null || true
     fi
-    if [[ "$mb" -ne 0 ]]; then
-        echo "error: $path 无法判定本地 main 与 origin/main 的祖先关系（merge-base 退出码 $mb）" >&2
-        return 1
-    fi
-    if ! git -C "$path" checkout --quiet main; then
-        echo "error: $path 切回 main 失败" >&2
-        return 1
-    fi
-    if ! git -C "$path" merge --ff-only --quiet origin/main; then
-        echo "error: $path 无法快进到 origin/main" >&2
+    head=$(git -C "$path" rev-parse HEAD 2>/dev/null || true)
+    if [[ "$head" != "$up" ]]; then
+        echo "error: $path 未能定位到上游 main 提交（HEAD=$head，origin/main=$up）" >&2
         return 1
     fi
     return 0
@@ -121,8 +142,8 @@ while :; do
             if ! git submodule update --init --remote docs themes/zola-sep >&2; then
                 echo "error: submodule update 失败（下一拍重试）" >&2
                 probe_ok=0
-            elif ! pin_to_main docs || ! pin_to_main themes/zola-sep; then
-                echo "error: 子模块回切 main 失败（下一拍重试）" >&2
+            elif ! pin_to_upstream docs "$up_docs" || ! pin_to_upstream themes/zola-sep "$up_theme"; then
+                echo "error: 子模块定位上游提交失败（下一拍重试）" >&2
                 probe_ok=0
             elif ! git diff --quiet; then
                 echo "changed=true"

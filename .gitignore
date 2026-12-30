@@ -218,6 +218,8 @@ $RECYCLE.BIN/
 content/
 public/
 builder/target/
+# 构建器生成的根 data/（load_data 读取的 toc/authors 等构建期 JSON，Zola 不发布到 public/）
+/data/
 
 static/
 
