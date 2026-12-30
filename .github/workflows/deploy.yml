@@ -152,6 +152,9 @@ jobs:
         uses: ./themes/zola-sep/.github/actions/site-build
         with:
           args: --minify --check
+          # 2026-12-30 审计 TAO-03：部署构建接入 Rust 产物缓存。缓存读写边界由 action
+          # 内部条件兜底（仅 push 到 main 生效；schedule/dispatch 检出上游同步提交时整步跳过）。
+          cache-enabled: "true"
 
       - name: 站点体积预算
         run: |
@@ -243,6 +246,15 @@ jobs:
           test -s public/.well-known/security.txt
           test -s public/security.txt
 
+      # 渲染残留扫描要在 docs 子模块（独立 workspace）里编译 sep-core；缓存同一钉版
+      # action，仅在受信 push main 上读写（schedule/dispatch 会检出上游同步提交，不走缓存）。
+      - name: 缓存 docs 门禁工具构建产物
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "docs -> target"
+          shared-key: docs-render-artifacts
+
       # 渲染残留扫描：用 docs 子模块当前指针自带的 sep-core（`--locked` 锁同一
       # Cargo.lock），对已构建的 public/ 做只读谓词扫描。
       #
@@ -251,16 +263,18 @@ jobs:
       # 内容仓重整（`2fa8fe1b`）重写了历史，该对象已从远端消失，两次部署因此
       # 在 `git checkout` 处 exit 128。历史改写后「钉某提交」失去载体，且扫描器
       # 只需对产物做只读判定、不修改内容仓，故改为跟随子模块指针。
-      - name: 渲染残留扫描（zh 硬门）
+      #
+      # 2026-12-30 审计 TAO-01 / TAO-02：
+      #   * 硬编码子模块提交 2026-12-24 已消除，编译对象固定为检出提交的 docs
+      #     子模块（gitlink 钉死），两个目录的扫描共用同一 debug 构建产物；
+      #   * 原「zh 硬门 + en continue-on-error 报告」让同一门禁并存两套语义，
+      #     现统一为硬门：zh 与 en 两个产物目录都不得出现渲染残留。若未来上游译文
+      #     确有已知残留，应先修上游内容或把排除规则写进扫描器，不在此处降级。
+      - name: 渲染残留扫描（zh 与 en 硬门）
         working-directory: docs
         run: |
           set -euo pipefail
           cargo run --locked -q -p sep-core -- check render-artifacts --dir "$GITHUB_WORKSPACE/public" --exclude en --exclude zh
-
-      - name: 渲染残留扫描（en 报告）
-        continue-on-error: true
-        working-directory: docs
-        run: |
           cargo run --locked -q -p sep-core -- check render-artifacts --dir "$GITHUB_WORKSPACE/public/en"
 
       - name: 点文件白名单断言（只允许 .well-known/security.txt）
