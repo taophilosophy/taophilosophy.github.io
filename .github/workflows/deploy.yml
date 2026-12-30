@@ -264,14 +264,13 @@ jobs:
       # 在 `git checkout` 处 exit 128。历史改写后「钉某提交」失去载体，且扫描器
       # 只需对产物做只读判定、不修改内容仓，故改为跟随子模块指针。
       #
-      # 2026-12-30 审计 TAO-01 / TAO-02 与用户指令“en、zh 类似错误必须显式告警”：
+      # 2026-12-30 审计 TAO-01 / TAO-02 与用户指令（“en、zh 类似错误必须显式告警”“必须阻断”）：
       #   * 硬编码子模块提交 2026-12-24 已消除，编译对象固定为检出提交的 docs
       #     子模块（gitlink 钉死），两个目录的扫描共用同一 debug 构建产物；
-      #   * zh（主产物）硬门；en 为上游 SEP-CN 译文树，2026-12-30 实测存在残留
-      #     （md-link、raw 标记等），直接阻断会阻断日常部署，故暂不阻断；
-      #   * 无论 zh 还是 en，只要扫描命中残留（或扫描器异常），都必须输出
-      #     GitHub Actions `warning` 注解＋step summary（含命中页数、分类合计），
-      #     不允许静默通过；en 清零后按注释升级为硬门（删去“不阻断”口径）。
+      #   * zh 与 en 同为硬门：任一目录命中残留即阻断部署；en 残留修复归 SEP-CN 073 L1，
+      #     清零前壳仓部署保持失败，清零后自动恢复；
+      #   * 两段扫描命中（或扫描器异常）都必须输出 GitHub Actions `warning` 注解＋
+      #     step summary（含命中页数、分类合计），不允许静默通过或静默失败。
       - name: 渲染残留扫描（zh 硬门，显式告警）
         working-directory: docs
         run: |
@@ -282,7 +281,7 @@ jobs:
           pages="$(jq -r '.pages_with_artifacts // 0' "$report" 2>/dev/null || echo 0)"
           kinds="$(jq -r '(.kinds // {}) | to_entries | map("\(.key)=\(.value.total)") | join("，")' "$report" 2>/dev/null || true)"
           if [ "$status" -ne 0 ] || [ "$pages" -ne 0 ]; then
-            echo "::warning title=渲染残留（zh）::zh 产物命中 ${pages} 页（${kinds:-无分类数据}）；扫描退出码 ${status}"
+            echo "::warning title=渲染残留（zh）::zh 产物命中 ${pages} 页（${kinds:-无分类数据}）；扫描退出码 ${status}，已阻断部署"
             {
               echo "### 渲染残留扫描（zh，硬门）"
               echo ""
@@ -290,35 +289,32 @@ jobs:
               echo "- 分类合计：${kinds:-无}"
             } >> "$GITHUB_STEP_SUMMARY"
             cat "$report"
+            if [ "$status" -eq 0 ]; then status=1; fi
           fi
           exit "$status"
 
-      - name: 渲染残留扫描（en 告警不阻断，显式告警）
+      - name: 渲染残留扫描（en 硬门，显式告警）
         working-directory: docs
         run: |
           set -euo pipefail
           report="$RUNNER_TEMP/render-artifacts-en.json"
           status=0
           cargo run --locked -q -p sep-core -- check render-artifacts --dir "$GITHUB_WORKSPACE/public/en" > "$report" || status=$?
-          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
-            echo "::error title=渲染残留扫描（en）::扫描器异常退出 ${status}（非残留命中），按故障处理"
-            cat "$report" || true
-            exit "$status"
-          fi
           pages="$(jq -r '.pages_with_artifacts // 0' "$report" 2>/dev/null || echo 0)"
           kinds="$(jq -r '(.kinds // {}) | to_entries | map("\(.key)=\(.value.total)") | join("，")' "$report" 2>/dev/null || true)"
           if [ "$status" -ne 0 ] || [ "$pages" -ne 0 ]; then
-            echo "::warning title=渲染残留（en，不阻断）::en 产物命中 ${pages} 页（${kinds:-无分类数据}）；仅告警不阻断部署，清单交 SEP-CN 073 L1"
+            echo "::warning title=渲染残留（en）::en 产物命中 ${pages} 页（${kinds:-无分类数据}）；扫描退出码 ${status}，已阻断部署（清零交 SEP-CN 073 L1）"
             {
-              echo "### 渲染残留扫描（en，告警不阻断）"
+              echo "### 渲染残留扫描（en，硬门）"
               echo ""
               echo "- 命中页数：${pages}"
               echo "- 分类合计：${kinds:-无}"
-              echo "- 处置：内容修复归 SEP-CN 073 L1；清零后本步骤升级为硬门"
+              echo "- 处置：修复归 SEP-CN 073 L1（清单见其 results/en-render-artifacts-handover-2026-12-30.md）"
             } >> "$GITHUB_STEP_SUMMARY"
             cat "$report"
+            if [ "$status" -eq 0 ]; then status=1; fi
           fi
-          exit 0
+          exit "$status"
 
       - name: 点文件白名单断言（只允许 .well-known/security.txt）
         run: |
