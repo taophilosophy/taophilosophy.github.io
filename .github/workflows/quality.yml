@@ -43,7 +43,7 @@ permissions:
 
 jobs:
   quality:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     # concurrency 放在**任务级**而不是工作流级：本文件既被 push/PR/dispatch 直接触发，
     # 又被 deploy.yml 以 workflow_call 调用；任务级 concurrency 在两种角色下都有明确

@@ -29,7 +29,7 @@ jobs:
     # 指针」而非这次提交，Actions 记录与实际部署对不上，还让外部仓库可用性成为
     # push 部署的单点故障。上游同步只由定时档与手动档负责，失败即红（不静默）。
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync_docs) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 350
     concurrency:
       group: poll-upstream
@@ -127,7 +127,7 @@ jobs:
           || github.event_name == 'workflow_dispatch'
         ))
       )
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     timeout-minutes: 60
@@ -345,7 +345,8 @@ jobs:
   deploy:
     needs: [sync, quality_gate, build]
     if: ${{ always() && needs.build.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       pages: write
       id-token: write
