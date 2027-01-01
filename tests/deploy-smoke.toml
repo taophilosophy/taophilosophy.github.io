@@ -52,6 +52,37 @@ contains = [
   "hreflang=x-default",
 ]
 
+# RSS 摘要 feed：主题新增 RSS 模板后同时产出 Atom 与 RSS（顶层与英文语言各自列 feed_filenames）。
+# 校验频道描述/自链接/条目 guid 与作者，以及首页 head 的 RSS/Atom 自动发现链接。
+[[case]]
+path = "/rss.xml"
+contains = [
+  "<rss version=\"2.0\"",
+  "<title>斯坦福哲学百科全书</title>",
+  "<link>https://taophilosophy.github.io/</link>",
+  "<description>《斯坦福哲学百科全书》(SEP) 简体中文翻译项目阅读站。</description>",
+  "href=\"https://taophilosophy.github.io/rss.xml\"",
+  "<guid isPermaLink=\"true\">",
+  "<dc:creator>Gideon Fujiwara</dc:creator>",
+]
+
+[[case]]
+path = "/en/rss.xml"
+contains = [
+  "<link>https://taophilosophy.github.io/en/</link>",
+  "<description>English source text mirrored for the SEP-CN translation project.</description>",
+  "href=\"https://taophilosophy.github.io/en/rss.xml\"",
+]
+
+[[case]]
+path = "/"
+contains = [
+  "type=application/rss+xml",
+  "href=https://taophilosophy.github.io/rss.xml",
+  "type=application/atom+xml",
+  "href=https://taophilosophy.github.io/atom.xml",
+]
+
 # sitemap：只收录可索引页面；stub 词条（noindex, follow）与 hidden 页（SUMMARY 目录页
 # 3.2 起为原生 hidden = true，由 Zola 排除）不得出现在 sitemap；作者单页 /authors/ 收录。
 [[case]]

@@ -1,16 +1,23 @@
 base_url = "https://taophilosophy.github.io/"
 default_language = "zh"
 theme = "zola-sep"
+# feed 无作者、无 [extra].authors 时的兜底作者（避免显示 Unknown）；不用 SEP 官方名以免暗示官方归属。
+author = "彫刻工藝研究社"
 
-# 主题与站点都用原生 CSS，没有 sass/ 源文件（Zola 对主题 sass/ 无条件编译、站点 sass/ 由本开关控制）
-compile_sass = false
+# 主题样式源在 themes/zola-sep/sass/（SCSS），Zola 对主题 sass/ 无条件编译；站点自身无 sass/，
+# 此开关对本站无实际作用，但显式开与主题口径一致（演示站同为 true）。
+compile_sass = true
+# 生产构建压缩 HTML（与 sepctl site build --minify 同口径，直接 zola build 也一致）。
+minify_html = true
 hard_link_static = true
 # 搜索由 Pagefind 在构建后生成（中文分词）；Zola 默认构建未启用 indexing-zh 编译特性，中文索引不可用
 build_search_index = false
-# Atom feed（specs/086 T-13）：卷分区各自产出 feed（构建器写 generate_feeds = true），
+# Atom + RSS feed（specs/086 T-13）：卷分区各自产出 feed（构建器写 generate_feeds = true），
 # 全站 feed 限最新 50 条（feed_limit 对站点、语言与分区 feed 同时生效）。
 # Zola 0.23.6 语义：顶层 generate_feeds 只并入默认语言；非默认语言必须在各自 [languages.*] 写 true。
+# feed_filenames 顶层只并入默认语言；[languages.en] 必须再写一次才会产出 /en/rss.xml。
 generate_feeds = true
+feed_filenames = ["atom.xml", "rss.xml"]
 feed_limit = 50
 generate_sitemap = true
 generate_robots_txt = true
@@ -92,6 +99,8 @@ generate_feeds = true
 title = "Stanford Encyclopedia of Philosophy — English Source"
 description = "English source text mirrored for the SEP-CN translation project."
 generate_feeds = true
+# 非默认语言的 feed_filenames 不继承顶层（0.23.6 只把顶层合并进 default_language），须列一次。
+feed_filenames = ["atom.xml", "rss.xml"]
 
 # 主题层：meta CSP 与逐卷目录（构建器直出，见 specs/079）。
 # 主题通用化后 math/pagefind 默认关闭，SEP 站必须显式开启：
